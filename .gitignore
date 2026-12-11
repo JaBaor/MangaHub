@@ -1,0 +1,26 @@
+# Secrets and local config
+.env
+.env.example
+*.pem
+
+# SQLite databases (never submit DB files with personal data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/*.db
+
+# Build output
+/bin/
+*.exe
+
+# Test and coverage output
+*.out
+coverage.html
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
