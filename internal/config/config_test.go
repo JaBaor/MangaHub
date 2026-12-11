@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,5 +85,44 @@ func TestLoadDotEnv(t *testing.T) {
 	}
 	if err := LoadDotEnv(filepath.Join(dir, "missing.env")); err != nil {
 		t.Fatalf("missing file must not error: %v", err)
+	}
+}
+
+// TestEnvExampleCoversConfig checks that the tracked template documents every
+// setting and contains no usable JWT secret.
+func TestEnvExampleCoversConfig(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".env.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := make(map[string]string)
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			t.Fatalf("invalid template line: %q", line)
+		}
+		if _, exists := values[key]; exists {
+			t.Fatalf("duplicate template key: %s", key)
+		}
+		values[key] = value
+	}
+	for _, key := range []string{
+		"MANGAHUB_HTTP_ADDR", "MANGAHUB_TCP_ADDR", "MANGAHUB_UDP_ADDR",
+		"MANGAHUB_BACKEND_DB", "MANGAHUB_JWT_SECRET", "MANGAHUB_JWT_TTL",
+		"MANGAHUB_ADMIN_USERS", "MANGAHUB_GRPC_ADDR", "MANGAHUB_CATALOG_DB",
+		"MANGAHUB_SEED_FILE", "MANGAHUB_CATALOG_ADDR", "MANGAHUB_GRPC_TIMEOUT",
+		"MANGAHUB_REDIS_ADDR", "MANGAHUB_CACHE_TTL", "MANGAHUB_API_URL",
+		"MANGAHUB_WS_URL", "MANGAHUB_TCP_SERVER", "MANGAHUB_UDP_SERVER",
+	} {
+		if _, ok := values[key]; !ok {
+			t.Errorf("missing template key: %s", key)
+		}
+	}
+	if values["MANGAHUB_JWT_SECRET"] != "" {
+		t.Error("JWT secret must be empty in the tracked template")
 	}
 }
