@@ -1,0 +1,363 @@
+[
+  {
+    "id": "one-piece",
+    "title": "One Piece",
+    "author": "Eiichiro Oda",
+    "genres": [
+      "Adventure",
+      "Action",
+      "Fantasy"
+    ],
+    "status": "ongoing",
+    "total_chapters": 1100,
+    "description": "Demo catalog entry for One Piece."
+  },
+  {
+    "id": "naruto",
+    "title": "Naruto",
+    "author": "Masashi Kishimoto",
+    "genres": [
+      "Action",
+      "Adventure"
+    ],
+    "status": "completed",
+    "total_chapters": 700,
+    "description": "Demo catalog entry for Naruto."
+  },
+  {
+    "id": "bleach",
+    "title": "Bleach",
+    "author": "Tite Kubo",
+    "genres": [
+      "Action",
+      "Supernatural"
+    ],
+    "status": "completed",
+    "total_chapters": 686,
+    "description": "Demo catalog entry for Bleach."
+  },
+  {
+    "id": "dragon-ball",
+    "title": "Dragon Ball",
+    "author": "Akira Toriyama",
+    "genres": [
+      "Action",
+      "Adventure"
+    ],
+    "status": "completed",
+    "total_chapters": 519,
+    "description": "Demo catalog entry for Dragon Ball."
+  },
+  {
+    "id": "death-note",
+    "title": "Death Note",
+    "author": "Tsugumi Ohba",
+    "genres": [
+      "Mystery",
+      "Thriller"
+    ],
+    "status": "completed",
+    "total_chapters": 108,
+    "description": "Demo catalog entry for Death Note."
+  },
+  {
+    "id": "fullmetal-alchemist",
+    "title": "Fullmetal Alchemist",
+    "author": "Hiromu Arakawa",
+    "genres": [
+      "Adventure",
+      "Fantasy"
+    ],
+    "status": "completed",
+    "total_chapters": 108,
+    "description": "Demo catalog entry for Fullmetal Alchemist."
+  },
+  {
+    "id": "attack-on-titan",
+    "title": "Attack on Titan",
+    "author": "Hajime Isayama",
+    "genres": [
+      "Action",
+      "Drama"
+    ],
+    "status": "completed",
+    "total_chapters": 139,
+    "description": "Demo catalog entry for Attack on Titan."
+  },
+  {
+    "id": "hunter-x-hunter",
+    "title": "Hunter x Hunter",
+    "author": "Yoshihiro Togashi",
+    "genres": [
+      "Adventure",
+      "Fantasy"
+    ],
+    "status": "hiatus",
+    "total_chapters": 400,
+    "description": "Demo catalog entry for Hunter x Hunter."
+  },
+  {
+    "id": "demon-slayer",
+    "title": "Demon Slayer",
+    "author": "Koyoharu Gotouge",
+    "genres": [
+      "Action",
+      "Supernatural"
+    ],
+    "status": "completed",
+    "total_chapters": 205,
+    "description": "Demo catalog entry for Demon Slayer."
+  },
+  {
+    "id": "jujutsu-kaisen",
+    "title": "Jujutsu Kaisen",
+    "author": "Gege Akutami",
+    "genres": [
+      "Action",
+      "Supernatural"
+    ],
+    "status": "completed",
+    "total_chapters": 271,
+    "description": "Demo catalog entry for Jujutsu Kaisen."
+  },
+  {
+    "id": "my-hero-academia",
+    "title": "My Hero Academia",
+    "author": "Kohei Horikoshi",
+    "genres": [
+      "Action",
+      "School"
+    ],
+    "status": "completed",
+    "total_chapters": 430,
+    "description": "Demo catalog entry for My Hero Academia."
+  },
+  {
+    "id": "haikyu",
+    "title": "Haikyu!!",
+    "author": "Haruichi Furudate",
+    "genres": [
+      "Sports",
+      "School"
+    ],
+    "status": "completed",
+    "total_chapters": 402,
+    "description": "Demo catalog entry for Haikyu!!."
+  },
+  {
+    "id": "slam-dunk",
+    "title": "Slam Dunk",
+    "author": "Takehiko Inoue",
+    "genres": [
+      "Sports",
+      "Comedy"
+    ],
+    "status": "completed",
+    "total_chapters": 276,
+    "description": "Demo catalog entry for Slam Dunk."
+  },
+  {
+    "id": "vagabond",
+    "title": "Vagabond",
+    "author": "Takehiko Inoue",
+    "genres": [
+      "Historical",
+      "Drama"
+    ],
+    "status": "hiatus",
+    "total_chapters": 327,
+    "description": "Demo catalog entry for Vagabond."
+  },
+  {
+    "id": "berserk",
+    "title": "Berserk",
+    "author": "Kentaro Miura",
+    "genres": [
+      "Fantasy",
+      "Drama"
+    ],
+    "status": "ongoing",
+    "total_chapters": 370,
+    "description": "Demo catalog entry for Berserk."
+  },
+  {
+    "id": "vinland-saga",
+    "title": "Vinland Saga",
+    "author": "Makoto Yukimura",
+    "genres": [
+      "Historical",
+      "Adventure"
+    ],
+    "status": "ongoing",
+    "total_chapters": 200,
+    "description": "Demo catalog entry for Vinland Saga."
+  },
+  {
+    "id": "monster",
+    "title": "Monster",
+    "author": "Naoki Urasawa",
+    "genres": [
+      "Mystery",
+      "Thriller"
+    ],
+    "status": "completed",
+    "total_chapters": 162,
+    "description": "Demo catalog entry for Monster."
+  },
+  {
+    "id": "20th-century-boys",
+    "title": "20th Century Boys",
+    "author": "Naoki Urasawa",
+    "genres": [
+      "Mystery",
+      "Science Fiction"
+    ],
+    "status": "completed",
+    "total_chapters": 249,
+    "description": "Demo catalog entry for 20th Century Boys."
+  },
+  {
+    "id": "spy-x-family",
+    "title": "Spy x Family",
+    "author": "Tatsuya Endo",
+    "genres": [
+      "Comedy",
+      "Action"
+    ],
+    "status": "ongoing",
+    "total_chapters": 100,
+    "description": "Demo catalog entry for Spy x Family."
+  },
+  {
+    "id": "chainsaw-man",
+    "title": "Chainsaw Man",
+    "author": "Tatsuki Fujimoto",
+    "genres": [
+      "Action",
+      "Horror"
+    ],
+    "status": "ongoing",
+    "total_chapters": 150,
+    "description": "Demo catalog entry for Chainsaw Man."
+  },
+  {
+    "id": "blue-lock",
+    "title": "Blue Lock",
+    "author": "Muneyuki Kaneshiro",
+    "genres": [
+      "Sports",
+      "Drama"
+    ],
+    "status": "ongoing",
+    "total_chapters": 250,
+    "description": "Demo catalog entry for Blue Lock."
+  },
+  {
+    "id": "frieren",
+    "title": "Frieren",
+    "author": "Kanehito Yamada",
+    "genres": [
+      "Fantasy",
+      "Adventure"
+    ],
+    "status": "ongoing",
+    "total_chapters": 120,
+    "description": "Demo catalog entry for Frieren."
+  },
+  {
+    "id": "dr-stone",
+    "title": "Dr. Stone",
+    "author": "Riichiro Inagaki",
+    "genres": [
+      "Science Fiction",
+      "Adventure"
+    ],
+    "status": "completed",
+    "total_chapters": 232,
+    "description": "Demo catalog entry for Dr. Stone."
+  },
+  {
+    "id": "tokyo-ghoul",
+    "title": "Tokyo Ghoul",
+    "author": "Sui Ishida",
+    "genres": [
+      "Horror",
+      "Drama"
+    ],
+    "status": "completed",
+    "total_chapters": 143,
+    "description": "Demo catalog entry for Tokyo Ghoul."
+  },
+  {
+    "id": "black-clover",
+    "title": "Black Clover",
+    "author": "Yuki Tabata",
+    "genres": [
+      "Fantasy",
+      "Action"
+    ],
+    "status": "ongoing",
+    "total_chapters": 350,
+    "description": "Demo catalog entry for Black Clover."
+  },
+  {
+    "id": "fairy-tail",
+    "title": "Fairy Tail",
+    "author": "Hiro Mashima",
+    "genres": [
+      "Fantasy",
+      "Adventure"
+    ],
+    "status": "completed",
+    "total_chapters": 545,
+    "description": "Demo catalog entry for Fairy Tail."
+  },
+  {
+    "id": "kaguya-sama",
+    "title": "Kaguya-sama: Love Is War",
+    "author": "Aka Akasaka",
+    "genres": [
+      "Romance",
+      "Comedy"
+    ],
+    "status": "completed",
+    "total_chapters": 281,
+    "description": "Demo catalog entry for Kaguya-sama: Love Is War."
+  },
+  {
+    "id": "fruits-basket",
+    "title": "Fruits Basket",
+    "author": "Natsuki Takaya",
+    "genres": [
+      "Romance",
+      "Drama"
+    ],
+    "status": "completed",
+    "total_chapters": 136,
+    "description": "Demo catalog entry for Fruits Basket."
+  },
+  {
+    "id": "your-lie-in-april",
+    "title": "Your Lie in April",
+    "author": "Naoshi Arakawa",
+    "genres": [
+      "Drama",
+      "Romance"
+    ],
+    "status": "completed",
+    "total_chapters": 44,
+    "description": "Demo catalog entry for Your Lie in April."
+  },
+  {
+    "id": "a-silent-voice",
+    "title": "A Silent Voice",
+    "author": "Yoshitoki Oima",
+    "genres": [
+      "Drama",
+      "School"
+    ],
+    "status": "completed",
+    "total_chapters": 62,
+    "description": "Demo catalog entry for A Silent Voice."
+  }
+]
