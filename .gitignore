@@ -1,6 +1,7 @@
 # Secrets and local config
 .env
-.env.example
+.env.*
+!.env.example
 *.pem
 
 # SQLite databases (never submit DB files with personal data)
@@ -9,6 +10,10 @@
 *.db-wal
 *.sqlite
 *.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-shm
+*.sqlite3-wal
 data/*.db
 
 # Build output
