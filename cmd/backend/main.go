@@ -56,8 +56,14 @@ func run() error {
 		log.Printf("backend: admin account %q created", *createAdmin)
 		return nil
 	}
+	catalogClient, err := api.NewCatalogClient(cfg.CatalogAddr, cfg.GRPCTimeout)
+	if err != nil {
+		return err
+	}
+	defer catalogClient.Close()
 	router := api.NewRouter(users, auth)
-	// TODO(Member A): mount catalog, library and UDP release routes.
+	api.MountDiscovery(router, auth, catalogClient)
+	// TODO(Member A): mount library and UDP release routes.
 	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
