@@ -1,29 +1,81 @@
-// Command backend is the Gin server: REST + WebSocket on one port, plus the
-// TCP hub and UDP notifier. Member A owns REST/auth/UDP; Member B owns the
-// TCP and WebSocket hubs. Both plug in here.
+// Command backend owns REST/auth/UDP (Member A), with TCP and WS integration points for Member B.
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
 
+	"mangahub/internal/api"
 	"mangahub/internal/config"
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatalf("backend: %v", err)
+	}
+}
+func run() error {
+	createAdmin := flag.String("create-admin", "", "locally provision a configured admin username and exit")
+	flag.Parse()
 	if err := config.LoadDotEnv(".env"); err != nil {
-		log.Fatalf("backend: reading .env: %v", err)
+		return err
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("backend: config: %v", err)
+		return err
 	}
-	if err := cfg.ValidateBackend(); err != nil {
-		log.Fatalf("backend: %v", err)
+	auth, err := api.NewAuth(cfg)
+	if err != nil {
+		return err
 	}
-	// TODO(Member A): open cfg.BackendDB, dial cfg.CatalogAddr (with
-	//   cfg.GRPCTimeout deadlines), start Gin on cfg.HTTPAddr, start UDP on cfg.UDPAddr.
-	// TODO(Member B): start the TCP hub on cfg.TCPAddr (implements
-	//   contracts.ProgressPublisher) and mount the WebSocket hub at /ws.
-	log.Printf("backend: http=%s tcp=%s udp=%s catalog=%s - not implemented yet",
-		cfg.HTTPAddr, cfg.TCPAddr, cfg.UDPAddr, cfg.CatalogAddr)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	db, err := api.OpenDatabase(ctx, cfg.BackendDB)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	users, err := api.NewUsers(db, cfg)
+	if err != nil {
+		return err
+	}
+	if *createAdmin != "" {
+		password := os.Getenv("MANGAHUB_ADMIN_PASSWORD")
+		if password == "" {
+			return errors.New("set MANGAHUB_ADMIN_PASSWORD temporarily before local provisioning")
+		}
+		if err := users.ProvisionAdmin(context.Background(), *createAdmin, password); err != nil {
+			return err
+		}
+		log.Printf("backend: admin account %q created", *createAdmin)
+		return nil
+	}
+	router := api.NewRouter(users, auth)
+	// TODO(Member A): mount catalog, library and UDP release routes.
+	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		log.Printf("backend: HTTP listening on %s (db=%s)", cfg.HTTPAddr, cfg.BackendDB)
+		done <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-stop.Done():
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(ctx)
+	}
 }
