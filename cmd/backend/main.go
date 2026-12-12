@@ -13,6 +13,7 @@ import (
 
 	"mangahub/internal/api"
 	"mangahub/internal/config"
+	"mangahub/internal/contracts"
 )
 
 func main() {
@@ -63,7 +64,9 @@ func run() error {
 	defer catalogClient.Close()
 	router := api.NewRouter(users, auth)
 	api.MountDiscovery(router, auth, catalogClient)
-	// TODO(Member A): mount library and UDP release routes.
+	// Member B replaces NopPublisher with the TCP hub at integration.
+	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, contracts.NopPublisher{})
+	// TODO(Member A): mount UDP release routes.
 	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
