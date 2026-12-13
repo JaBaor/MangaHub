@@ -219,6 +219,13 @@ func (f *Frame) Run() error {
 	return f.App.SetRoot(f.Root, true).Run()
 }
 
+// QueueUpdateDraw marshals a callback onto tview's UI goroutine. Call it from
+// network goroutines; callbacks already running on the UI goroutine must not
+// call it synchronously.
+func (f *Frame) QueueUpdateDraw(fn func()) {
+	f.App.QueueUpdateDraw(fn)
+}
+
 // refresh redraws from any goroutine. QueueUpdateDraw runs in its own
 // goroutine so this never blocks, even when called from a tview callback.
 func (f *Frame) refresh() { go f.App.QueueUpdateDraw(f.render) }

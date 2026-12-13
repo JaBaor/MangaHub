@@ -47,6 +47,16 @@ make test
 make race
 ```
 
+## TUI
+
+- Sign in or create an account from the first screen.
+- Search the catalog, select a manga for details, and press `a` to add it to your library.
+- In the library, press `u` to update chapter progress and reading status; chapter bounds are validated before saving.
+- Use `1`-`9` or `Ctrl+N` / `Ctrl+P` to switch screens, `h` for help, and `q` to quit.
+- The token is held in memory for the current TUI process only.
+
 ## Known limitations
 
-TODO: fill in honestly before submission.
+- The TUI's discussion and notification pages are placeholders until the backend WebSocket and UDP transports are mounted.
+- TCP progress sync and live multi-client updates are not integrated yet.
+- Redis caching is optional and is not required for the current TUI flows.
