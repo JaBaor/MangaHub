@@ -9,11 +9,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"mangahub/internal/cache"
 	"mangahub/internal/contracts"
 )
 
 // MountRelease protects the release endpoint with both JWT and admin checks.
-func MountRelease(r *gin.Engine, auth *Auth, catalog *CatalogClient, notifier contracts.ChapterNotifier) {
+func MountRelease(r *gin.Engine, auth *Auth, catalog *CatalogClient, notifier contracts.ChapterNotifier, caches ...*cache.Details) {
+	var details *cache.Details
+	if len(caches) > 0 {
+		details = caches[0]
+	}
 	if notifier == nil {
 		notifier = contracts.NopNotifier{}
 	}
@@ -28,7 +33,7 @@ func MountRelease(r *gin.Engine, auth *Auth, catalog *CatalogClient, notifier co
 			fail(c, http.StatusBadRequest, contracts.CodeInvalidInput, "id and positive integer chapter are required")
 			return
 		}
-		m, previous, err := catalog.UpdateChapters(c.Request.Context(), id, *req.Chapter)
+		m, previous, err := details.Update(c.Request.Context(), id, *req.Chapter, catalog.UpdateChapters)
 		if err != nil {
 			failCatalog(c, err)
 			return

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mangahub/internal/api"
+	"mangahub/internal/cache"
 	"mangahub/internal/config"
 	"mangahub/internal/contracts"
 	"mangahub/internal/udp"
@@ -64,7 +65,11 @@ func run() error {
 	}
 	defer catalogClient.Close()
 	router := api.NewRouter(users, auth)
-	api.MountDiscovery(router, auth, catalogClient)
+	details := cache.NewDetails(cache.NewRedis(cfg.RedisAddr, 200*time.Millisecond), cfg.CacheTTL)
+	if details != nil {
+		log.Printf("backend: optional Redis cache at %s (TTL %s)", cfg.RedisAddr, cfg.CacheTTL)
+	}
+	api.MountDiscovery(router, auth, catalogClient, details)
 	// Member B replaces NopPublisher with the TCP hub at integration.
 	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, contracts.NopPublisher{})
 	notifications, err := udp.Listen(cfg.UDPAddr, func(token string) (int64, error) {
@@ -76,7 +81,7 @@ func run() error {
 	}
 	defer notifications.Close()
 	log.Printf("backend: UDP listening on %s", notifications.Addr())
-	api.MountRelease(router, auth, catalogClient, notifications)
+	api.MountRelease(router, auth, catalogClient, notifications, details)
 	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
