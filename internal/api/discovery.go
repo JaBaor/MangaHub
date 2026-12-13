@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -9,11 +11,16 @@ import (
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"mangahub/internal/cache"
 	"mangahub/internal/contracts"
 )
 
 // MountDiscovery adds authenticated read-only routes without changing Phase 2.
-func MountDiscovery(r *gin.Engine, auth *Auth, catalog *CatalogClient) {
+func MountDiscovery(r *gin.Engine, auth *Auth, catalog *CatalogClient, caches ...*cache.Details) {
+	var details *cache.Details
+	if len(caches) > 0 {
+		details = caches[0]
+	}
 	group := r.Group("/api/manga", auth.Middleware())
 	group.GET("", func(c *gin.Context) {
 		var limit int32
@@ -38,10 +45,15 @@ func MountDiscovery(r *gin.Engine, auth *Auth, catalog *CatalogClient) {
 			fail(c, http.StatusBadRequest, contracts.CodeInvalidInput, "id is required")
 			return
 		}
-		m, err := catalog.Get(c.Request.Context(), id)
+		m, hit, err := details.Read(c.Request.Context(), id, catalog.Get)
 		if err != nil {
 			failCatalog(c, err)
 			return
+		}
+		if hit {
+			c.Header("X-Cache", "HIT")
+		} else {
+			c.Header("X-Cache", "MISS")
 		}
 		c.JSON(http.StatusOK, m)
 	})
@@ -49,6 +61,9 @@ func MountDiscovery(r *gin.Engine, auth *Auth, catalog *CatalogClient) {
 
 // failCatalog maps gRPC failures to the agreed HTTP JSON error contract.
 func failCatalog(c *gin.Context, err error) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		err = status.FromContextError(err).Err()
+	}
 	switch status.Code(err) {
 	case codes.InvalidArgument:
 		fail(c, http.StatusBadRequest, contracts.CodeInvalidInput, "invalid catalog request")
