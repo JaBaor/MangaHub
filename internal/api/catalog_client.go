@@ -71,3 +71,17 @@ func (cl *CatalogClient) Get(ctx context.Context, id string) (contracts.Manga, e
 func toHTTPManga(m *catalogpb.Manga) contracts.Manga {
 	return contracts.Manga{ID: m.GetId(), Title: m.GetTitle(), Author: m.GetAuthor(), Genres: append([]string{}, m.GetGenres()...), Status: m.GetStatus(), TotalChapters: int(m.GetTotalChapters()), Description: m.GetDescription()}
 }
+
+// UpdateChapters sets the total through the catalog's transactional RPC.
+func (cl *CatalogClient) UpdateChapters(ctx context.Context, id string, chapter int32) (contracts.Manga, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, cl.timeout)
+	defer cancel()
+	res, err := cl.rpc.UpdateChapters(ctx, &catalogpb.UpdateChaptersRequest{Id: id, TotalChapters: chapter})
+	if err != nil {
+		return contracts.Manga{}, 0, err
+	}
+	if res.GetManga() == nil {
+		return contracts.Manga{}, 0, status.Error(codes.Internal, "invalid catalog response")
+	}
+	return toHTTPManga(res.GetManga()), int(res.GetPreviousTotal()), nil
+}

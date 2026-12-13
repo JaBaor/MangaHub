@@ -14,6 +14,7 @@ import (
 	"mangahub/internal/api"
 	"mangahub/internal/config"
 	"mangahub/internal/contracts"
+	"mangahub/internal/udp"
 )
 
 func main() {
@@ -66,7 +67,16 @@ func run() error {
 	api.MountDiscovery(router, auth, catalogClient)
 	// Member B replaces NopPublisher with the TCP hub at integration.
 	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, contracts.NopPublisher{})
-	// TODO(Member A): mount UDP release routes.
+	notifications, err := udp.Listen(cfg.UDPAddr, func(token string) (int64, error) {
+		identity, err := auth.Verify(token)
+		return identity.UserID, err
+	})
+	if err != nil {
+		return err
+	}
+	defer notifications.Close()
+	log.Printf("backend: UDP listening on %s", notifications.Addr())
+	api.MountRelease(router, auth, catalogClient, notifications)
 	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
