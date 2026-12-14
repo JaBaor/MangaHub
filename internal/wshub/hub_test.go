@@ -1,0 +1,172 @@
+package wshub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"mangahub/internal/contracts"
+)
+
+type testVerifier struct{}
+
+func (testVerifier) VerifyToken(token string) (int64, error) {
+	switch token {
+	case "alice-token":
+		return 1, nil
+	case "bob-token":
+		return 2, nil
+	case "charlie-token":
+		return 3, nil
+	}
+	return 0, errors.New("invalid token")
+}
+func (v testVerifier) VerifyIdentityToken(token string) (int64, string, error) {
+	id, err := v.VerifyToken(token)
+	return id, map[int64]string{1: "alice", 2: "bob", 3: "charlie"}[id], err
+}
+
+func testServer(t *testing.T) (*Hub, *httptest.Server) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	ctx, cancel := context.WithCancel(context.Background())
+	h := NewHub(testVerifier{})
+	go h.Run(ctx)
+	r := gin.New()
+	r.GET("/ws", h.ServeWS)
+	srv := httptest.NewServer(r)
+	t.Cleanup(func() {
+		srv.Close()
+		cancel()
+		select {
+		case <-h.done:
+		case <-time.After(time.Second):
+			t.Error("hub did not stop")
+		}
+	})
+	return h, srv
+}
+
+func dialChat(t *testing.T, url, token string) *websocket.Conn {
+	t.Helper()
+	url = "ws" + strings.TrimPrefix(url, "http") + "/ws"
+	conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": []string{"Bearer " + token}})
+	if err != nil {
+		if resp != nil {
+			t.Fatalf("websocket dial status %d: %v", resp.StatusCode, err)
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func sendChat(t *testing.T, c *websocket.Conn, msg contracts.WSMessage) {
+	t.Helper()
+	if err := c.WriteJSON(msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readChat(t *testing.T, c *websocket.Conn) contracts.WSMessage {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	var msg contracts.WSMessage
+	if err := c.ReadJSON(&msg); err != nil {
+		t.Fatal(err)
+	}
+	return msg
+}
+
+func readChatUntil(t *testing.T, c *websocket.Conn, pred func(contracts.WSMessage) bool) contracts.WSMessage {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		_ = c.SetReadDeadline(deadline)
+		var msg contracts.WSMessage
+		if err := c.ReadJSON(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if pred(msg) {
+			return msg
+		}
+	}
+	t.Fatal("message not received")
+	return contracts.WSMessage{}
+}
+
+func TestRoomIsolationIdentityValidationAndDisconnect(t *testing.T) {
+	_, srv := testServer(t)
+	alice := dialChat(t, srv.URL, "alice-token")
+	bob := dialChat(t, srv.URL, "bob-token")
+	charlie := dialChat(t, srv.URL, "charlie-token")
+	sendChat(t, alice, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Text == "alice joined" })
+	sendChat(t, bob, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Text == "bob joined" })
+	readChatUntil(t, bob, func(m contracts.WSMessage) bool { return m.Text == "bob joined" })
+	sendChat(t, charlie, contracts.WSMessage{Type: contracts.TypeJoin, Room: "other"})
+	readChatUntil(t, charlie, func(m contracts.WSMessage) bool { return m.Text == "charlie joined" })
+	if err := alice.WriteMessage(websocket.TextMessage, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readChat(t, alice); got.Type != contracts.TypeError {
+		t.Fatalf("malformed JSON was not answered with an error: %+v", got)
+	}
+
+	sendChat(t, alice, contracts.WSMessage{Type: contracts.TypeChat, Room: "general", User: "mallory", Text: "hello"})
+	msg := readChatUntil(t, bob, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat })
+	if msg.User != "alice" || msg.Text != "hello" {
+		t.Fatalf("spoofed or malformed message: %+v", msg)
+	}
+	if own := readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat }); own.User != "alice" {
+		t.Fatalf("bad sender echo: %+v", own)
+	}
+	sendChat(t, charlie, contracts.WSMessage{Type: contracts.TypeChat, Room: "general", Text: "not joined"})
+	if got := readChat(t, charlie); got.Type != contracts.TypeError {
+		t.Fatalf("expected room error: %+v", got)
+	}
+	_ = charlie.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if err := charlie.ReadJSON(new(contracts.WSMessage)); err == nil {
+		t.Fatal("other room received general message")
+	}
+	sendChat(t, bob, contracts.WSMessage{Type: contracts.TypeChat, Room: "general", Text: "reply"})
+	if got := readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat }); got.User != "bob" {
+		t.Fatalf("bad reply: %+v", got)
+	}
+	if got := readChatUntil(t, bob, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat }); got.Text != "reply" {
+		t.Fatalf("bad self delivery: %+v", got)
+	}
+
+	_ = alice.Close()
+	sendChat(t, bob, contracts.WSMessage{Type: contracts.TypeChat, Room: "general", Text: "still alive"})
+	if got := readChatUntil(t, bob, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat }); got.Text != "still alive" {
+		t.Fatalf("hub failed after disconnect: %+v", got)
+	}
+}
+
+func TestBadTokenReturnsJSON401BeforeUpgrade(t *testing.T) {
+	_, srv := testServer(t)
+	resp, err := http.Get(srv.URL + "/ws?token=bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status=%d", resp.StatusCode)
+	}
+	var body contracts.ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.Code != contracts.CodeUnauthenticated {
+		t.Fatalf("body=%+v", body)
+	}
+}

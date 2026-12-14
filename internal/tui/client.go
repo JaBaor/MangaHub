@@ -23,8 +23,9 @@ type APIClient struct {
 	baseURL string
 	http    *http.Client
 
-	mu    sync.RWMutex
-	token string
+	mu        sync.RWMutex
+	token     string
+	sessionID string
 }
 
 // APIError is a controlled error returned by the backend.
@@ -68,6 +69,19 @@ func (c *APIClient) getToken() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.token
+}
+
+// SetSessionID attaches the current TCP session to progress writes for echo suppression.
+func (c *APIClient) SetSessionID(sessionID string) {
+	c.mu.Lock()
+	c.sessionID = sessionID
+	c.mu.Unlock()
+}
+
+func (c *APIClient) getSessionID() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.sessionID
 }
 
 func (c *APIClient) Health(ctx context.Context) error {
@@ -175,6 +189,11 @@ func (c *APIClient) do(ctx context.Context, method, path string, body any, authe
 			return errors.New("sign in to continue")
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if method == http.MethodPut && strings.HasSuffix(path, "/progress") {
+		if sessionID := c.getSessionID(); sessionID != "" {
+			req.Header.Set("X-Session-ID", sessionID)
+		}
 	}
 
 	resp, err := c.http.Do(req)

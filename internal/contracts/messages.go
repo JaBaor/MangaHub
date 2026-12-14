@@ -63,12 +63,13 @@ func ValidStatus(s string) bool {
 //	server -> client: {"type":"auth_ok"}  or  {"type":"error","message":"..."}
 //	server -> client: {"type":"progress_updated","manga_id":"one-piece","chapter":25,"version":2}
 type TCPMessage struct {
-	Type    string `json:"type"`
-	Token   string `json:"token,omitempty"`
-	MangaID string `json:"manga_id,omitempty"`
-	Chapter *int   `json:"chapter,omitempty"`
-	Version int64  `json:"version,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type      string `json:"type"`
+	Token     string `json:"token,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	MangaID   string `json:"manga_id,omitempty"`
+	Chapter   *int   `json:"chapter,omitempty"`
+	Version   int64  `json:"version,omitempty"`
+	Message   string `json:"message,omitempty"`
 }
 
 // NewProgressUpdated builds the event pushed to a user's other sessions.

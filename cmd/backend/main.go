@@ -1,4 +1,4 @@
-// Command backend owns REST/auth/UDP (Member A), with TCP and WS integration points for Member B.
+// Command backend owns REST/auth and the TCP, UDP, and WebSocket realtime services.
 package main
 
 import (
@@ -14,8 +14,9 @@ import (
 	"mangahub/internal/api"
 	"mangahub/internal/cache"
 	"mangahub/internal/config"
-	"mangahub/internal/contracts"
+	"mangahub/internal/tcphub"
 	"mangahub/internal/udp"
+	"mangahub/internal/wshub"
 )
 
 func main() {
@@ -70,8 +71,15 @@ func run() error {
 		log.Printf("backend: optional Redis cache at %s (TTL %s)", cfg.RedisAddr, cfg.CacheTTL)
 	}
 	api.MountDiscovery(router, auth, catalogClient, details)
-	// Member B replaces NopPublisher with the TCP hub at integration.
-	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, contracts.NopPublisher{})
+	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer release()
+	tcpHub := tcphub.NewHub(auth)
+	tcpDone := make(chan error, 1)
+	go func() { tcpDone <- tcpHub.Serve(stop, cfg.TCPAddr) }()
+	chatHub := wshub.NewHub(auth)
+	go chatHub.Run(stop)
+	router.GET("/ws", chatHub.ServeWS)
+	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, tcpHub)
 	notifications, err := udp.Listen(cfg.UDPAddr, func(token string) (int64, error) {
 		identity, err := auth.Verify(token)
 		return identity.UserID, err
@@ -82,16 +90,18 @@ func run() error {
 	defer notifications.Close()
 	log.Printf("backend: UDP listening on %s", notifications.Addr())
 	api.MountRelease(router, auth, catalogClient, notifications, details)
-	// TODO(Member B): start TCP hub and mount WebSocket /ws using auth.Verify.
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	stop, release := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer release()
 	done := make(chan error, 1)
 	go func() {
 		log.Printf("backend: HTTP listening on %s (db=%s)", cfg.HTTPAddr, cfg.BackendDB)
 		done <- srv.ListenAndServe()
 	}()
 	select {
+	case err := <-tcpDone:
+		if err != nil {
+			return err
+		}
+		return nil
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {
 			return err

@@ -91,6 +91,7 @@ type Frame struct {
 	toastSeq int
 
 	helpOpen bool // only touched on the UI goroutine
+	onStop   func()
 }
 
 // NewFrame builds the layout. Call ApplyTheme first.
@@ -216,7 +217,21 @@ func (f *Frame) Toast(msg string, level Level, d time.Duration) {
 func (f *Frame) Run() error {
 	f.App.SetInputCapture(f.handleKey)
 	f.App.EnableMouse(true)
-	return f.App.SetRoot(f.Root, true).Run()
+	err := f.App.SetRoot(f.Root, true).Run()
+	f.mu.Lock()
+	onStop := f.onStop
+	f.mu.Unlock()
+	if onStop != nil {
+		onStop()
+	}
+	return err
+}
+
+// SetOnStop installs cleanup that runs after the application exits.
+func (f *Frame) SetOnStop(fn func()) {
+	f.mu.Lock()
+	f.onStop = fn
+	f.mu.Unlock()
 }
 
 // QueueUpdateDraw marshals a callback onto tview's UI goroutine. Call it from

@@ -60,6 +60,18 @@ func (a *Auth) Verify(raw string) (Identity, error) {
 	return Identity{UserID: id, Username: c.Username}, nil
 }
 
+// VerifyToken adapts Auth to contracts.TokenVerifier for the TCP hub.
+func (a *Auth) VerifyToken(raw string) (int64, error) {
+	identity, err := a.Verify(raw)
+	return identity.UserID, err
+}
+
+// VerifyIdentityToken exposes the authenticated identity to protocol hubs.
+func (a *Auth) VerifyIdentityToken(raw string) (int64, string, error) {
+	identity, err := a.Verify(raw)
+	return identity.UserID, identity.Username, err
+}
+
 func (a *Auth) Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		parts := strings.Fields(c.GetHeader("Authorization"))

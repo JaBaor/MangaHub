@@ -47,11 +47,12 @@ Library statuses: `plan-to-read`, `reading`, `completed`.
 
 ```
 client -> {"type":"auth","token":"<jwt>"}
-server -> {"type":"auth_ok"}                         (or {"type":"error","message":"..."} then close)
+server -> {"type":"auth_ok","session_id":"<random hex>"} (or {"type":"error","message":"..."} then close)
 server -> {"type":"progress_updated","manga_id":"one-piece","chapter":25,"version":2}
 ```
 
 - Events go **only** to other TCP sessions of the same user. Other users get nothing.
+- The auth line must arrive within 5 seconds and be at most 64 KiB; incomplete lines are rejected.
 - Hand-off: Member A calls `contracts.ProgressPublisher.PublishProgress(...)`
   after the SQLite write succeeds. Member B implements it in the hub.
 - `version` is the monotonically increasing value of that `user_library` row.

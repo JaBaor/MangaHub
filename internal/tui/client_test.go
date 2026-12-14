@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"mangahub/internal/contracts"
 )
 
 func TestAPIClientRequiresTokenForAuthenticatedRequest(t *testing.T) {
@@ -115,6 +117,27 @@ func TestAPIClientReturnsStructuredBackendError(t *testing.T) {
 	}
 	if apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_input" || apiErr.Message != "chapter must be between 0 and 12" {
 		t.Fatalf("unexpected API error: %+v", apiErr)
+	}
+}
+
+func TestAPIClientAddsTCPOriginHeaderToProgressWrites(t *testing.T) {
+	seen := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Get("X-Session-ID")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client, err := NewAPIClient(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetToken("token")
+	client.SetSessionID("session-abc")
+	if _, err := client.UpdateProgress(context.Background(), "one-piece", contracts.ProgressRequest{CurrentChapter: 12}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-seen; got != "session-abc" {
+		t.Fatalf("X-Session-ID=%q", got)
 	}
 }
 

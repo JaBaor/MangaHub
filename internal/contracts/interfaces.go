@@ -2,6 +2,17 @@ package contracts
 
 import "context"
 
+// TokenVerifier validates an access token and returns its authenticated user ID.
+type TokenVerifier interface {
+	VerifyToken(token string) (int64, error)
+}
+
+// TokenIdentityVerifier optionally supplies the authenticated username for chat display.
+type TokenIdentityVerifier interface {
+	TokenVerifier
+	VerifyIdentityToken(token string) (userID int64, username string, err error)
+}
+
 // ProgressPublisher is the seam between the HTTP handlers (Member A) and the
 // TCP hub (Member B).
 //

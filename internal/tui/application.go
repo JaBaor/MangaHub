@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"mangahub/internal/client"
 	"mangahub/internal/config"
 	"mangahub/internal/contracts"
 	"mangahub/internal/tui/style"
@@ -18,9 +20,17 @@ import (
 const requestTimeout = 5 * time.Second
 
 type application struct {
-	app   *tview.Application
-	frame *Frame
-	api   *APIClient
+	app             *tview.Application
+	frame           *Frame
+	api             *APIClient
+	cfg             *config.Config
+	transportCancel context.CancelFunc
+	tcpClient       *client.TCPClient
+	wsClient        *client.WSClient
+	udpClient       *client.UDPClient
+	chatInput       *tview.InputField
+	alertCount      int
+	transportWG     sync.WaitGroup
 
 	loginName, loginPassword       *tview.InputField
 	registerName, registerPassword *tview.InputField
@@ -46,7 +56,7 @@ func NewApplication(cfg *config.Config) (*Frame, error) {
 	}
 	app := tview.NewApplication()
 	frame := NewFrame(app)
-	a := &application{app: app, frame: frame, api: client}
+	a := &application{app: app, frame: frame, api: client, cfg: cfg}
 	a.addLoginScreen()
 	a.addRegisterScreen()
 	a.addBrowseScreen()
@@ -55,6 +65,7 @@ func NewApplication(cfg *config.Config) (*Frame, error) {
 	a.addNotificationsScreen()
 	a.addConnectionScreen()
 	frame.Show("login")
+	frame.SetOnStop(a.stopTransports)
 	return frame, nil
 }
 
@@ -108,6 +119,7 @@ func (a *application) login() {
 			}
 			a.frame.SetUser(response.Username)
 			a.frame.SetConnection(Connected)
+			a.startTransports(response.Token)
 			a.frame.SetLocked(false)
 			a.frame.Show("browse")
 			a.frame.Toast("Signed in successfully.", LevelSuccess, 3*time.Second)
@@ -390,28 +402,161 @@ func (a *application) saveProgress(entry contracts.LibraryEntry, chapter int, st
 	}()
 }
 
+func (a *application) startTransports(token string) {
+	a.stopTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	a.transportCancel = cancel
+	var tcp *client.TCPClient
+	tcp = client.NewTCPClient(a.cfg.TCPServer, token, func(ev contracts.TCPMessage) {
+		a.frame.QueueUpdateDraw(func() {
+			for i := range a.libraryEntries {
+				if a.libraryEntries[i].MangaID != ev.MangaID {
+					continue
+				}
+				if ev.Chapter != nil {
+					a.libraryEntries[i].CurrentChapter = *ev.Chapter
+				}
+				a.libraryEntries[i].Version = ev.Version
+				if a.libraryList.GetCurrentItem() == i {
+					a.showLibraryDetails(a.libraryEntries[i])
+				}
+				break
+			}
+		})
+	}, func(connected bool) {
+		if connected {
+			a.api.SetSessionID(tcp.SessionID())
+			a.frame.SetConnection(Connected)
+		} else {
+			a.api.SetSessionID("")
+			a.frame.SetConnection(Disconnected)
+		}
+	})
+	a.tcpClient = tcp
+	a.transportWG.Add(1)
+	go func() { defer a.transportWG.Done(); tcp.Start(ctx) }()
+
+	a.wsClient = client.NewWSClient(a.cfg.WSURL, token, func(msg contracts.WSMessage) {
+		a.frame.QueueUpdateDraw(func() {
+			stamp := time.Unix(msg.TS, 0).Local().Format("15:04")
+			user := msg.User
+			if user == "" {
+				user = "system"
+			}
+			line := fmt.Sprintf("%s  %s  %s\n", style.Tag(style.Muted, tview.Escape(stamp)), style.Tag(style.UserColor(user), tview.Escape(user)), tview.Escape(msg.Text))
+			fmt.Fprint(a.chatView, line)
+			a.chatView.ScrollToEnd()
+		})
+	}, func(connected bool) {
+		if connected {
+			a.frame.SetConnection(Connected)
+		} else {
+			a.frame.SetConnection(Disconnected)
+		}
+	})
+	_ = a.wsClient.Join("general") // Remember the room so reconnects join it again.
+	ws := a.wsClient
+	a.transportWG.Add(1)
+	go func() { defer a.transportWG.Done(); ws.Start(ctx) }()
+
+	udp := client.NewUDPClient(a.cfg.UDPServer, token, func(msg contracts.UDPMessage) {
+		a.frame.QueueUpdateDraw(func() {
+			title := msg.Title
+			if title == "" {
+				title = msg.MangaID
+			}
+			fmt.Fprintf(a.notificationsView, "%s  New chapter  %s  ch. %d\n", style.Tag(style.Warn, "●"), tview.Escape(title), msg.Chapter)
+			a.alertCount++
+			a.frame.SetBadge("alerts", a.alertCount)
+			a.frame.Toast(fmt.Sprintf("New chapter: %s ch. %d", title, msg.Chapter), LevelInfo, 5*time.Second)
+		})
+	}, func(subscribed bool) {
+		if subscribed {
+			a.frame.SetConnection(Connected)
+		} else {
+			a.frame.SetConnection(Disconnected)
+		}
+	})
+	a.udpClient = udp
+	a.transportWG.Add(1)
+	go func() {
+		defer a.transportWG.Done()
+		if err := udp.Subscribe(ctx); err != nil && ctx.Err() == nil {
+			a.frame.Toast("Chapter alerts are unavailable.", LevelWarn, 5*time.Second)
+		}
+	}()
+}
+
+func (a *application) stopTransports() {
+	if a.transportCancel != nil {
+		a.transportCancel()
+		a.transportCancel = nil
+	}
+	if a.tcpClient != nil {
+		a.tcpClient.Stop()
+		a.tcpClient = nil
+	}
+	if a.wsClient != nil {
+		a.wsClient.Stop()
+		a.wsClient = nil
+	}
+	if a.udpClient != nil {
+		a.udpClient.Unsubscribe()
+		a.udpClient = nil
+	}
+	a.api.SetSessionID("")
+	a.transportWG.Wait()
+}
+
 func (a *application) addDiscussionScreen() {
 	a.chatView = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	StylePanel(a.chatView.Box, "Discussion")
-	a.chatView.SetText(
-		"[::b]Discussion is not connected yet.[-:-:-]\n\n" +
-			"The WebSocket endpoint and room hub are not mounted in the backend yet. " +
-			"When they are available, this page will host room selection and live messages.",
-	)
+	a.chatInput = tview.NewInputField().SetLabel("› ").SetPlaceholder("Press i to type · esc to return to feed")
+	a.chatInput.SetLabelColor(color(style.Accent))
+	a.chatInput.SetFieldBackgroundColor(color(style.Surface))
+	a.chatInput.SetDoneFunc(func(key tcell.Key) {
+		if key != tcell.KeyEnter {
+			return
+		}
+		text := strings.TrimSpace(a.chatInput.GetText())
+		if text == "" {
+			return
+		}
+		if a.wsClient == nil || a.wsClient.Send("general", text) != nil {
+			a.frame.Toast("Chat is disconnected.", LevelWarn, 4*time.Second)
+			return
+		}
+		a.chatInput.SetText("")
+		a.app.SetFocus(a.chatView)
+	})
+	a.chatInput.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if event.Key() == tcell.KeyEscape {
+			a.app.SetFocus(a.chatView)
+			return nil
+		}
+		return event
+	})
+	a.chatView.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if event.Key() == tcell.KeyEnter || (event.Key() == tcell.KeyRune && event.Rune() == 'i') {
+			a.app.SetFocus(a.chatInput)
+			return nil
+		}
+		return event
+	})
+	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(a.chatView, 0, 1, true).AddItem(a.chatInput, 1, 0, false)
 	a.frame.AddScreen(Screen{
-		Name: "chat", Title: "Discussion", Body: a.chatView,
+		Name: "chat", Title: "Discussion", Body: body,
+		Hints: []Hint{{"i / enter", "type a message"}, {"esc", "return to feed"}},
 	})
 }
 
 func (a *application) addNotificationsScreen() {
 	a.notificationsView = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	StylePanel(a.notificationsView.Box, "Notifications")
-	a.notificationsView.SetText(
-		"[::b]No live notifications yet.[-:-:-]\n\n" +
-			"The backend UDP release listener is not mounted yet. New-chapter events will appear here after that transport is integrated.",
-	)
+	a.notificationsView.SetText("[::b]No new chapters yet.[-:-:-]\n")
 	a.frame.AddScreen(Screen{
 		Name: "alerts", Title: "Notifications", Body: a.notificationsView,
+		OnShow: func() { a.alertCount = 0; a.frame.SetBadge("alerts", 0) },
 	})
 }
 

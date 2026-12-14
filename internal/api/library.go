@@ -108,7 +108,7 @@ func MountLibrary(r *gin.Engine, auth *Auth, repo *LibraryRepository, catalog *C
 		// Commit succeeded. A notification failure must not undo the stored progress
 		// or tell a client to retry a write that has already succeeded.
 		pubCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 250*time.Millisecond)
-		err = publisher.PublishProgress(pubCtx, id.UserID, "", contracts.NewProgressUpdated(e.MangaID, e.CurrentChapter, e.Version))
+		err = publisher.PublishProgress(pubCtx, id.UserID, c.GetHeader("X-Session-ID"), contracts.NewProgressUpdated(e.MangaID, e.CurrentChapter, e.Version))
 		cancel()
 		if err != nil {
 			log.Printf("library: progress saved; publish failed: %v", err)
