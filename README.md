@@ -88,6 +88,18 @@ Tailscale is optional. It connects devices through a private network when they a
 
 Tailscale only provides network connectivity. MangaHub still runs on the server, and each client still needs the project and Go to run the TUI.
 
+## Multi-client demo route
+
+1. Start catalog and backend on the server. Start the TUI on two client devices (or in two terminals on one computer) and sign in to the same account.
+2. Search the catalog, add a title to the library, then update its chapter from the first TUI. The second TUI should show the pushed progress update without refreshing.
+3. Sign in to a different account in another TUI and confirm it does not receive the first account's progress events.
+4. In both signed-in TUIs, open Discussion, choose the same room, and exchange messages. Choose a different room in a third session to check room isolation.
+5. Open Notifications and confirm chapter alerts are subscribed. Use the admin release endpoint described in [the protocol contract](docs/CONTRACTS.md) to publish a chapter release; the subscribed TUIs should show the alert. Toggle one client off and verify it no longer receives later releases.
+6. Stop the catalog while the backend and TUI are running. Search or refresh the catalog to see the bounded service error, then restart the catalog and retry.
+7. Restart the backend and sign in again to confirm account and library data persisted in SQLite.
+
+This is a demo route, not a record that a live rehearsal has been performed.
+
 ## Redis
 
 Redis is an optional backend cache. It is not part of the client setup and is not needed to use the core app. If Redis is run through WSL 2, configure `MANGAHUB_REDIS_ADDR` so the backend process can reach that Redis instance. The clients should continue to use the HTTP, WebSocket, TCP, and UDP server addresses above; they should not connect to Redis directly.
@@ -109,8 +121,8 @@ All addresses can be changed in `.env`. The client endpoints use `MANGAHUB_API_U
 - Sign in or create an account on the first screen.
 - Search the catalog, select a title for details, and press `a` to add it to your library.
 - In the library, press `u` to update chapter progress and status. Progress updates are pushed to the user's other connected sessions.
-- Open **Discussion** to chat in the `general` room. The feed has focus by default; press `i` or Enter to focus the input, Enter to send, and Esc to return to the feed.
-- The TUI subscribes to chapter alerts after sign-in. New alerts appear on the Notifications screen and set its unread badge. UDP alerts are best-effort and do not guarantee delivery.
+- Open **Discussion**, choose `general`, `announcements`, or `recommendations` from the room selector, and chat there. The feed has focus by default; press `i` or Enter to focus the input, Enter to send, and Esc to return to the feed.
+- The TUI subscribes to chapter alerts after sign-in. Use the button on **Notifications** to unsubscribe or subscribe again. New alerts appear in the screen and set its unread badge. UDP alerts are best-effort and do not guarantee delivery.
 - Use `1`-`9` or `Ctrl+N` / `Ctrl+P` to change screens, `h` for help, and `q` to quit.
 - The JWT is held in memory by each TUI process.
 
@@ -123,6 +135,12 @@ go build ./...
 ```
 
 The Makefile also provides `make test`, `make race`, `make build`, `make catalog`, `make backend`, and `make tui` on systems with Make installed.
+
+## Known limitations
+
+- UDP chapter notifications use best-effort datagrams and can be lost.
+- Chat room choices are currently the three rooms listed in the TUI selector.
+- Register an account on the running backend for the demo; the repository has no seeded demo credentials.
 
 ## Admin account
 

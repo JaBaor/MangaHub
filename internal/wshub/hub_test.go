@@ -170,3 +170,38 @@ func TestBadTokenReturnsJSON401BeforeUpgrade(t *testing.T) {
 		t.Fatalf("body=%+v", body)
 	}
 }
+
+func TestConcurrentTwoClientRoomBroadcast(t *testing.T) {
+	_, srv := testServer(t)
+	alice := dialChat(t, srv.URL, "alice-token")
+	bob := dialChat(t, srv.URL, "bob-token")
+	sendChat(t, alice, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeInfo && m.Text == "alice joined" })
+	sendChat(t, bob, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeInfo && m.Text == "bob joined" })
+	readChatUntil(t, bob, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeInfo && m.Text == "bob joined" })
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for i, c := range []*websocket.Conn{alice, bob} {
+		go func(i int, c *websocket.Conn) {
+			<-start
+			errs <- c.WriteJSON(contracts.WSMessage{Type: contracts.TypeChat, Room: "general", Text: []string{"from alice", "from bob"}[i]})
+		}(i, c)
+	}
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent client write: %v", err)
+		}
+	}
+	for name, c := range map[string]*websocket.Conn{"alice": alice, "bob": bob} {
+		seen := map[string]bool{}
+		for len(seen) < 2 {
+			m := readChatUntil(t, c, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat })
+			seen[m.Text] = true
+		}
+		if !seen["from alice"] || !seen["from bob"] {
+			t.Fatalf("%s missed concurrent room broadcast: %v", name, seen)
+		}
+	}
+}

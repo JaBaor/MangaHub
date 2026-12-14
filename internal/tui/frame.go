@@ -90,8 +90,9 @@ type Frame struct {
 	toastLvl Level
 	toastSeq int
 
-	helpOpen bool // only touched on the UI goroutine
-	onStop   func()
+	helpOpen          bool // only touched on the UI goroutine
+	onStop            func()
+	contextKeyHandler func(active string, ev *tcell.EventKey) bool
 }
 
 // NewFrame builds the layout. Call ApplyTheme first.
@@ -234,6 +235,13 @@ func (f *Frame) SetOnStop(fn func()) {
 	f.mu.Unlock()
 }
 
+// SetContextKeyHandler registers an application shortcut handler. It runs on
+// the UI goroutine after the frame's reserved shortcuts and only when focus is
+// not in a text input.
+func (f *Frame) SetContextKeyHandler(fn func(active string, ev *tcell.EventKey) bool) {
+	f.contextKeyHandler = fn
+}
+
 // QueueUpdateDraw marshals a callback onto tview's UI goroutine. Call it from
 // network goroutines; callbacks already running on the UI goroutine must not
 // call it synchronously.
@@ -350,6 +358,12 @@ func (f *Frame) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 	case tcell.KeyRune:
 		if typing(f.App.GetFocus()) {
 			return ev
+		}
+		f.mu.Lock()
+		active, handler := f.active, f.contextKeyHandler
+		f.mu.Unlock()
+		if handler != nil && handler(active, ev) {
+			return nil
 		}
 		r := ev.Rune()
 		switch {

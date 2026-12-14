@@ -20,17 +20,22 @@ import (
 const requestTimeout = 5 * time.Second
 
 type application struct {
-	app             *tview.Application
-	frame           *Frame
-	api             *APIClient
-	cfg             *config.Config
-	transportCancel context.CancelFunc
-	tcpClient       *client.TCPClient
-	wsClient        *client.WSClient
-	udpClient       *client.UDPClient
-	chatInput       *tview.InputField
-	alertCount      int
-	transportWG     sync.WaitGroup
+	app              *tview.Application
+	frame            *Frame
+	api              *APIClient
+	cfg              *config.Config
+	transportCancel  context.CancelFunc
+	transportContext context.Context
+	tcpClient        *client.TCPClient
+	wsClient         *client.WSClient
+	udpClient        *client.UDPClient
+	chatInput        *tview.InputField
+	chatRoom         *tview.DropDown
+	previousChatRoom string
+	alertsToggle     *tview.Button
+	alertsEnabled    bool
+	alertCount       int
+	transportWG      sync.WaitGroup
 
 	loginName, loginPassword       *tview.InputField
 	registerName, registerPassword *tview.InputField
@@ -64,6 +69,13 @@ func NewApplication(cfg *config.Config) (*Frame, error) {
 	a.addDiscussionScreen()
 	a.addNotificationsScreen()
 	a.addConnectionScreen()
+	frame.SetContextKeyHandler(func(active string, event *tcell.EventKey) bool {
+		if active == "library" && event.Rune() == 'u' && app.GetFocus() == a.libraryList {
+			a.updateSelectedProgress()
+			return true
+		}
+		return false
+	})
 	frame.Show("login")
 	frame.SetOnStop(a.stopTransports)
 	return frame, nil
@@ -406,6 +418,7 @@ func (a *application) startTransports(token string) {
 	a.stopTransports()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.transportCancel = cancel
+	a.transportContext = ctx
 	var tcp *client.TCPClient
 	tcp = client.NewTCPClient(a.cfg.TCPServer, token, func(ev contracts.TCPMessage) {
 		a.frame.QueueUpdateDraw(func() {
@@ -454,7 +467,7 @@ func (a *application) startTransports(token string) {
 			a.frame.SetConnection(Disconnected)
 		}
 	})
-	_ = a.wsClient.Join("general") // Remember the room so reconnects join it again.
+	_ = a.wsClient.Join(a.selectedChatRoom()) // Remember the room so reconnects join it again.
 	ws := a.wsClient
 	a.transportWG.Add(1)
 	go func() { defer a.transportWG.Done(); ws.Start(ctx) }()
@@ -471,13 +484,25 @@ func (a *application) startTransports(token string) {
 			a.frame.Toast(fmt.Sprintf("New chapter: %s ch. %d", title, msg.Chapter), LevelInfo, 5*time.Second)
 		})
 	}, func(subscribed bool) {
-		if subscribed {
-			a.frame.SetConnection(Connected)
-		} else {
-			a.frame.SetConnection(Disconnected)
+		if ctx.Err() != nil {
+			return
 		}
+		a.frame.QueueUpdateDraw(func() {
+			a.alertsEnabled = subscribed
+			if subscribed {
+				a.frame.SetConnection(Connected)
+				a.alertsToggle.SetLabel("Unsubscribe from chapter alerts")
+			} else {
+				a.frame.SetConnection(Disconnected)
+				a.alertsToggle.SetLabel("Subscribe to chapter alerts")
+			}
+		})
 	})
 	a.udpClient = udp
+	a.alertsEnabled = true
+	if a.alertsToggle != nil {
+		a.alertsToggle.SetLabel("Unsubscribe from chapter alerts")
+	}
 	a.transportWG.Add(1)
 	go func() {
 		defer a.transportWG.Done()
@@ -491,6 +516,7 @@ func (a *application) stopTransports() {
 	if a.transportCancel != nil {
 		a.transportCancel()
 		a.transportCancel = nil
+		a.transportContext = nil
 	}
 	if a.tcpClient != nil {
 		a.tcpClient.Stop()
@@ -511,6 +537,19 @@ func (a *application) stopTransports() {
 func (a *application) addDiscussionScreen() {
 	a.chatView = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	StylePanel(a.chatView.Box, "Discussion")
+	a.chatRoom = tview.NewDropDown().SetLabel("Room: ").SetFieldWidth(22)
+	a.chatRoom.SetOptions([]string{"general", "announcements", "recommendations"}, func(option string, _ int) {
+		if a.wsClient == nil {
+			return
+		}
+		_ = a.wsClient.Leave(a.previousChatRoom)
+		a.previousChatRoom = option
+		if err := a.wsClient.Join(option); err != nil {
+			a.frame.Toast("Chat room change failed.", LevelWarn, 4*time.Second)
+		}
+	})
+	a.chatRoom.SetCurrentOption(0)
+	a.previousChatRoom = "general"
 	a.chatInput = tview.NewInputField().SetLabel("› ").SetPlaceholder("Press i to type · esc to return to feed")
 	a.chatInput.SetLabelColor(color(style.Accent))
 	a.chatInput.SetFieldBackgroundColor(color(style.Surface))
@@ -522,7 +561,7 @@ func (a *application) addDiscussionScreen() {
 		if text == "" {
 			return
 		}
-		if a.wsClient == nil || a.wsClient.Send("general", text) != nil {
+		if a.wsClient == nil || a.wsClient.Send(a.selectedChatRoom(), text) != nil {
 			a.frame.Toast("Chat is disconnected.", LevelWarn, 4*time.Second)
 			return
 		}
@@ -543,7 +582,10 @@ func (a *application) addDiscussionScreen() {
 		}
 		return event
 	})
-	body := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(a.chatView, 0, 1, true).AddItem(a.chatInput, 1, 0, false)
+	body := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(a.chatRoom, 1, 0, false).
+		AddItem(a.chatView, 0, 1, true).
+		AddItem(a.chatInput, 1, 0, false)
 	a.frame.AddScreen(Screen{
 		Name: "chat", Title: "Discussion", Body: body,
 		Hints: []Hint{{"i / enter", "type a message"}, {"esc", "return to feed"}},
@@ -554,10 +596,74 @@ func (a *application) addNotificationsScreen() {
 	a.notificationsView = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	StylePanel(a.notificationsView.Box, "Notifications")
 	a.notificationsView.SetText("[::b]No new chapters yet.[-:-:-]\n")
+	a.alertsToggle = tview.NewButton("Subscribe to chapter alerts").SetSelectedFunc(a.toggleAlerts)
+	body := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(a.alertsToggle, 3, 0, true).
+		AddItem(a.notificationsView, 0, 1, false)
 	a.frame.AddScreen(Screen{
-		Name: "alerts", Title: "Notifications", Body: a.notificationsView,
+		Name: "alerts", Title: "Notifications", Body: body,
 		OnShow: func() { a.alertCount = 0; a.frame.SetBadge("alerts", 0) },
 	})
+}
+
+func (a *application) selectedChatRoom() string {
+	if a.chatRoom == nil {
+		return "general"
+	}
+	_, room := a.chatRoom.GetCurrentOption()
+	if room == "" {
+		return "general"
+	}
+	return room
+}
+
+func (a *application) toggleAlerts() {
+	if a.udpClient == nil {
+		a.frame.Toast("Sign in before subscribing to chapter alerts.", LevelWarn, 4*time.Second)
+		return
+	}
+	udp, ctx := a.udpClient, a.transportContext
+	if ctx == nil {
+		a.frame.Toast("Chapter alerts are unavailable.", LevelWarn, 4*time.Second)
+		return
+	}
+	a.alertsToggle.SetDisabled(true)
+	a.transportWG.Add(1)
+	if a.alertsEnabled {
+		a.alertsEnabled = false
+		a.alertsToggle.SetLabel("Unsubscribing…")
+		go func() {
+			defer a.transportWG.Done()
+			udp.Unsubscribe()
+			if ctx.Err() != nil {
+				return
+			}
+			a.frame.QueueUpdateDraw(func() {
+				a.alertsToggle.SetLabel("Subscribe to chapter alerts")
+				a.alertsToggle.SetDisabled(false)
+				a.frame.Toast("Chapter alerts unsubscribed.", LevelInfo, 3*time.Second)
+			})
+		}()
+		return
+	}
+	a.alertsToggle.SetLabel("Subscribing…")
+	go func() {
+		defer a.transportWG.Done()
+		err := udp.Subscribe(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		a.frame.QueueUpdateDraw(func() {
+			a.alertsEnabled = err == nil
+			if err != nil {
+				a.alertsToggle.SetLabel("Subscribe to chapter alerts")
+				a.frame.Toast("Chapter alerts are unavailable.", LevelWarn, 5*time.Second)
+			} else {
+				a.alertsToggle.SetLabel("Unsubscribe from chapter alerts")
+			}
+			a.alertsToggle.SetDisabled(false)
+		})
+	}()
 }
 
 func (a *application) addConnectionScreen() {
