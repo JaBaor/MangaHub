@@ -33,8 +33,8 @@ func scanManga(row rowScanner) (*catalogpb.Manga, error) {
 	return m, nil
 }
 
-// Search performs literal, case-insensitive substring matching on title and
-// author. Go case conversion also supports non-ASCII titles. The small catalog
+// Search performs literal, case-insensitive substring matching on title,
+// author, and genres. Go case conversion also supports non-ASCII titles. The small catalog
 // is scanned in a deterministic order and stops as soon as the limit is met.
 func (r *Repository) Search(ctx context.Context, query string, limit int) ([]*catalogpb.Manga, error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT "+mangaColumns+" FROM manga ORDER BY title COLLATE NOCASE, id")
@@ -49,7 +49,16 @@ func (r *Repository) Search(ctx context.Context, query string, limit int) ([]*ca
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(strings.ToLower(m.Title), query) || strings.Contains(strings.ToLower(m.Author), query) {
+		match := strings.Contains(strings.ToLower(m.Title), query) || strings.Contains(strings.ToLower(m.Author), query)
+		if !match {
+			for _, genre := range m.Genres {
+				if strings.Contains(strings.ToLower(genre), query) {
+					match = true
+					break
+				}
+			}
+		}
+		if match {
 			result = append(result, m)
 			if len(result) >= limit {
 				break

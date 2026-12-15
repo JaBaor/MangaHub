@@ -50,12 +50,16 @@ type Hint struct{ Key, Action string }
 
 // Screen is one page of the application.
 type Screen struct {
-	Name   string          // unique id used with Show and SetBadge, e.g. "browse"
-	Title  string          // tab label, e.g. "Browse"
-	Body   tview.Primitive // the page content
-	Hints  []Hint          // shown in the footer while this screen is active
-	Hidden bool            // true = no tab (e.g. the login screen)
-	OnShow func()          // optional; runs on the UI goroutine after the screen is shown
+	Name  string          // unique id used with Show and SetBadge, e.g. "browse"
+	Title string          // tab label, e.g. "Browse"
+	Body  tview.Primitive // the page content
+	// FocusOrder lists the controls visited by Tab and Shift+Tab. When empty,
+	// tview's native form navigation remains in control.
+	FocusOrder   []tview.Primitive
+	InitialFocus tview.Primitive
+	Hints        []Hint // shown in the footer while this screen is active
+	Hidden       bool   // true = no tab (e.g. the login screen)
+	OnShow       func() // optional; runs on the UI goroutine after the screen is shown
 }
 
 const helpPage = "__help"
@@ -137,11 +141,12 @@ func (f *Frame) AddScreen(s Screen) {
 func (f *Frame) Show(name string) {
 	f.mu.Lock()
 	var body tview.Primitive
+	var initialFocus tview.Primitive
 	var onShow func()
 	found := false
 	for i := range f.screens {
 		if f.screens[i].Name == name {
-			body, onShow, found = f.screens[i].Body, f.screens[i].OnShow, true
+			body, onShow, initialFocus, found = f.screens[i].Body, f.screens[i].OnShow, f.screens[i].InitialFocus, true
 			break
 		}
 	}
@@ -153,7 +158,11 @@ func (f *Frame) Show(name string) {
 		return
 	}
 	f.pages.SwitchToPage(name)
-	f.App.SetFocus(body)
+	if initialFocus != nil {
+		f.App.SetFocus(initialFocus)
+	} else {
+		f.App.SetFocus(body)
+	}
 	f.render()
 	if onShow != nil {
 		onShow()
@@ -347,6 +356,12 @@ func (f *Frame) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 	if locked {
 		return ev
 	}
+	if ev.Key() == tcell.KeyTab || ev.Key() == tcell.KeyBacktab || (ev.Key() == tcell.KeyRune && ev.Rune() == '\t') {
+		if f.moveFocus(ev.Key() == tcell.KeyBacktab || ev.Modifiers()&tcell.ModShift != 0) {
+			return nil
+		}
+		return ev
+	}
 
 	switch ev.Key() {
 	case tcell.KeyCtrlN:
@@ -379,6 +394,42 @@ func (f *Frame) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 		}
 	}
 	return ev
+}
+
+func (f *Frame) moveFocus(backward bool) bool {
+	f.mu.Lock()
+	var order []tview.Primitive
+	for _, s := range f.screens {
+		if s.Name == f.active {
+			order = s.FocusOrder
+			break
+		}
+	}
+	f.mu.Unlock()
+	if len(order) == 0 {
+		return false
+	}
+	current := f.App.GetFocus()
+	index := -1
+	for i, p := range order {
+		if p == current {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		if backward {
+			index = 0
+		} else {
+			index = -1
+		}
+	}
+	delta := 1
+	if backward {
+		delta = -1
+	}
+	f.App.SetFocus(order[(index+delta+len(order))%len(order)])
+	return true
 }
 
 func (f *Frame) visibleLocked() []string {

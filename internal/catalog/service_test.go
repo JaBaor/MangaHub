@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,6 +65,7 @@ func TestSearchMangaRPC(t *testing.T) {
 		{"default", "", 0, 30, codes.OK},
 		{"title_case_insensitive", "ONE PIECE", 0, 1, codes.OK},
 		{"author_case_insensitive", "eiichiro ODA", 0, 1, codes.OK},
+		{"genre_case_insensitive", "fantasy", 0, 7, codes.OK},
 		{"limit", "", 2, 2, codes.OK},
 		{"max_limit", "", 100, 30, codes.OK},
 		{"empty_results", "missing-manga-xyz", 0, 0, codes.OK},
@@ -85,6 +87,20 @@ func TestSearchMangaRPC(t *testing.T) {
 			if tc.name == "title_case_insensitive" || tc.name == "author_case_insensitive" {
 				if resp.GetManga()[0].GetId() != "one-piece" {
 					t.Fatal("wrong manga")
+				}
+			}
+			if tc.name == "genre_case_insensitive" {
+				for _, manga := range resp.GetManga() {
+					matched := false
+					for _, genre := range manga.GetGenres() {
+						if strings.EqualFold(genre, "fantasy") {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						t.Fatalf("genre query returned non-matching manga %q", manga.GetId())
+					}
 				}
 			}
 			t.Logf("status=%v count=%d", status.Code(err), len(resp.GetManga()))

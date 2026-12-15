@@ -170,7 +170,7 @@ func (a *application) addBrowseScreen() {
 		}
 	})
 	searchButton := tview.NewButton("Search").SetSelectedFunc(func() { a.searchManga(a.searchInput.GetText()) })
-	searchRow := tview.NewFlex().AddItem(a.searchInput, 0, 1, true).AddItem(searchButton, 10, 0, false)
+	searchRow := tview.NewFlex().AddItem(a.searchInput, 0, 1, true).AddItem(searchButton, 10, 0, true)
 
 	a.mangaList = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true)
 	a.mangaList.SetSelectedFunc(func(index int, _, _ string, _ rune) {
@@ -195,9 +195,10 @@ func (a *application) addBrowseScreen() {
 	StylePanel(a.mangaDetails.Box, "Details")
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(searchRow, 3, 0, true).
-		AddItem(tview.NewFlex().AddItem(a.mangaList, 0, 2, true).AddItem(a.mangaDetails, 0, 3, false), 0, 1, true)
+		AddItem(tview.NewFlex().AddItem(a.mangaList, 0, 2, true).AddItem(a.mangaDetails, 0, 3, true), 0, 1, true)
 	a.frame.AddScreen(Screen{
 		Name: "browse", Title: "Browse", Body: body,
+		FocusOrder: []tview.Primitive{a.searchInput, searchButton, a.mangaList, a.mangaDetails}, InitialFocus: a.searchInput,
 		Hints: []Hint{{"↑↓", "select manga"}, {"enter", "show details"}, {"a", "add to library"}},
 		OnShow: func() {
 			if len(a.mangaResults) == 0 {
@@ -305,9 +306,10 @@ func (a *application) addLibraryScreen() {
 	StylePanel(a.libraryDetails.Box, "Progress")
 	body := tview.NewFlex().
 		AddItem(a.libraryList, 0, 2, true).
-		AddItem(a.libraryDetails, 0, 3, false)
+		AddItem(a.libraryDetails, 0, 3, true)
 	a.frame.AddScreen(Screen{
 		Name: "library", Title: "Library", Body: body,
+		FocusOrder: []tview.Primitive{a.libraryList, a.libraryDetails}, InitialFocus: a.libraryList,
 		Hints:  []Hint{{"↑↓", "select manga"}, {"u", "update chapter/status"}, {"r", "refresh"}},
 		OnShow: a.loadLibrary,
 	})
@@ -583,11 +585,12 @@ func (a *application) addDiscussionScreen() {
 		return event
 	})
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(a.chatRoom, 1, 0, false).
+		AddItem(a.chatRoom, 1, 0, true).
 		AddItem(a.chatView, 0, 1, true).
-		AddItem(a.chatInput, 1, 0, false)
+		AddItem(a.chatInput, 1, 0, true)
 	a.frame.AddScreen(Screen{
 		Name: "chat", Title: "Discussion", Body: body,
+		FocusOrder: []tview.Primitive{a.chatRoom, a.chatView, a.chatInput}, InitialFocus: a.chatView,
 		Hints: []Hint{{"i / enter", "type a message"}, {"esc", "return to feed"}},
 	})
 }
@@ -599,9 +602,10 @@ func (a *application) addNotificationsScreen() {
 	a.alertsToggle = tview.NewButton("Subscribe to chapter alerts").SetSelectedFunc(a.toggleAlerts)
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.alertsToggle, 3, 0, true).
-		AddItem(a.notificationsView, 0, 1, false)
+		AddItem(a.notificationsView, 0, 1, true)
 	a.frame.AddScreen(Screen{
 		Name: "alerts", Title: "Notifications", Body: body,
+		FocusOrder: []tview.Primitive{a.alertsToggle, a.notificationsView}, InitialFocus: a.alertsToggle,
 		OnShow: func() { a.alertCount = 0; a.frame.SetBadge("alerts", 0) },
 	})
 }
@@ -672,9 +676,10 @@ func (a *application) addConnectionScreen() {
 	check := tview.NewButton("Check backend").SetSelectedFunc(a.checkConnection)
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(a.connectionView, 0, 1, true).
-		AddItem(check, 3, 0, false)
+		AddItem(check, 3, 0, true)
 	a.frame.AddScreen(Screen{
 		Name: "connection", Title: "Connection", Body: body,
+		FocusOrder: []tview.Primitive{a.connectionView, check}, InitialFocus: a.connectionView,
 		Hints:  []Hint{{"enter", "check backend"}},
 		OnShow: a.renderConnectionInfo,
 	})
