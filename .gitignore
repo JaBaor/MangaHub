@@ -1,7 +1,6 @@
 # Secrets and local config
 .env
 .env.*
-.env.example
 *.pem
 
 # SQLite databases (never submit DB files with personal data)

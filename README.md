@@ -2,6 +2,11 @@
 
 MangaHub is a Go application with three programs: a terminal UI, an HTTP backend, and a gRPC catalog service. The backend also runs the TCP progress sync, UDP chapter alerts, and WebSocket chat services.
 
+## Authors
+
+- JaBaor
+- pleiku6565-beep
+
 ## Requirements
 
 - Go 1.25 or later
@@ -135,6 +140,14 @@ go build ./...
 ```
 
 The Makefile also provides `make test`, `make race`, `make build`, `make catalog`, `make backend`, and `make tui` on systems with Make installed.
+
+Latest recorded verification in the development workspace (2026-12-16):
+
+- `go test ./...` — passed.
+- `go test -race -timeout 5m ./...` — passed.
+- `git diff --check` — passed.
+
+These are code checks. They do not count as a live multi-device rehearsal or as observed results for the report's integration test table.
 
 ## Known limitations
 
