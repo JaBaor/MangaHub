@@ -15,12 +15,19 @@ var (
 	ErrDuplicate          = errors.New("username already exists")
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrReserved           = errors.New("username is reserved for local admin provisioning")
+	ErrProtectedAdmin     = errors.New("configured admin accounts cannot be disabled")
 	usernamePattern       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{2,31}$`)
 )
 
 type User struct {
-	ID       int64
-	Username string
+	ID          int64
+	Username    string
+	AuthVersion int64
+}
+type Account struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+	Active   bool   `json:"active"`
 }
 type Users struct {
 	db        *sql.DB
@@ -89,7 +96,8 @@ func (u *Users) create(ctx context.Context, username, password string) error {
 func (u *Users) Authenticate(ctx context.Context, username, password string) (User, error) {
 	var user User
 	var hash string
-	err := u.db.QueryRowContext(ctx, `SELECT id,username,password_hash FROM users WHERE username=?`, username).Scan(&user.ID, &user.Username, &hash)
+	var active bool
+	err := u.db.QueryRowContext(ctx, `SELECT id,username,password_hash,active,auth_version FROM users WHERE username=?`, username).Scan(&user.ID, &user.Username, &hash, &active, &user.AuthVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		_ = bcrypt.CompareHashAndPassword(u.dummyHash, []byte(password))
 		return User{}, ErrInvalidCredentials
@@ -97,8 +105,66 @@ func (u *Users) Authenticate(ctx context.Context, username, password string) (Us
 	if err != nil {
 		return User{}, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+	passwordValid := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	if !active || !passwordValid {
 		return User{}, ErrInvalidCredentials
 	}
 	return user, nil
 }
+
+func (u *Users) IsActive(ctx context.Context, userID int64, username string, authVersion int64) bool {
+	var active bool
+	var currentVersion int64
+	err := u.db.QueryRowContext(ctx, `SELECT active,auth_version FROM users WHERE id=? AND username=?`, userID, username).Scan(&active, &currentVersion)
+	return err == nil && active && currentVersion == authVersion
+}
+
+func (u *Users) ListAccounts(ctx context.Context) ([]Account, error) {
+	rows, err := u.db.QueryContext(ctx, `SELECT username,active FROM users ORDER BY username COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	accounts := make([]Account, 0)
+	for rows.Next() {
+		var account Account
+		if err := rows.Scan(&account.Username, &account.Active); err != nil {
+			return nil, err
+		}
+		account.Role = u.cfgRole(account.Username)
+		accounts = append(accounts, account)
+	}
+	return accounts, rows.Err()
+}
+
+func (u *Users) SetAccountActive(ctx context.Context, username string, active bool) error {
+	if u.cfg.IsAdmin(username) {
+		return ErrProtectedAdmin
+	}
+	result, err := u.db.ExecContext(ctx, `UPDATE users SET active=?,auth_version=auth_version+1 WHERE username=? AND active<>?`, active, username, active)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		var exists int
+		if err := u.db.QueryRowContext(ctx, `SELECT 1 FROM users WHERE username=?`, username).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+			return sql.ErrNoRows
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *Users) cfgRole(username string) string {
+	if u.cfg.IsAdmin(username) {
+		return "admin"
+	}
+	return "user"
+}
+
+func (u *Users) IsAdmin(username string) bool { return u.cfg.IsAdmin(username) }

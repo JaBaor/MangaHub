@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -74,7 +75,53 @@ func NewRouter(users *Users, auth *Auth) *gin.Engine {
 			fail(c, 500, contracts.CodeInternal, "could not issue token")
 			return
 		}
-		c.JSON(200, contracts.LoginResponse{Token: token, Username: u.Username})
+		c.JSON(200, contracts.LoginResponse{Token: token, Username: u.Username, Role: auth.Role(u.Username)})
+	})
+	r.GET("/api/admin/users", auth.Middleware(), auth.RequireAdmin(), func(c *gin.Context) {
+		accounts, err := users.ListAccounts(c.Request.Context())
+		if err != nil {
+			fail(c, 500, contracts.CodeInternal, "could not load accounts")
+			return
+		}
+		c.JSON(200, accounts)
+	})
+	r.PUT("/api/admin/users/:username/active", auth.Middleware(), auth.RequireAdmin(), func(c *gin.Context) {
+		username := c.Param("username")
+		if !usernamePattern.MatchString(username) {
+			fail(c, 400, contracts.CodeInvalidInput, "invalid username")
+			return
+		}
+		var req struct {
+			Active *bool `json:"active"`
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+		dec := json.NewDecoder(c.Request.Body)
+		if err := dec.Decode(&req); err != nil || req.Active == nil || dec.Decode(new(any)) != io.EOF {
+			fail(c, 400, contracts.CodeInvalidInput, "active must be a boolean")
+			return
+		}
+		if users.IsAdmin(username) {
+			fail(c, 403, contracts.CodeForbidden, "configured admin accounts cannot be disabled")
+			return
+		}
+		identity, _ := CurrentIdentity(c)
+		if username == identity.Username && !*req.Active {
+			fail(c, 400, contracts.CodeInvalidInput, "you cannot disable your own account")
+			return
+		}
+		if err := users.SetAccountActive(c.Request.Context(), username, *req.Active); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				fail(c, 404, contracts.CodeNotFound, "account not found")
+				return
+			}
+			if errors.Is(err, ErrProtectedAdmin) {
+				fail(c, 403, contracts.CodeForbidden, err.Error())
+				return
+			}
+			fail(c, 500, contracts.CodeInternal, "could not update account")
+			return
+		}
+		c.JSON(200, gin.H{"username": username, "active": *req.Active})
 	})
 	return r
 }

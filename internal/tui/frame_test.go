@@ -49,3 +49,18 @@ func TestTabLeavesNativeFormNavigationAlone(t *testing.T) {
 		t.Fatal("Tab was intercepted without a focus order")
 	}
 }
+
+func TestCtrlLInvokesLogoutOnlyWhenUnlocked(t *testing.T) {
+	app := tview.NewApplication()
+	f := NewFrame(app)
+	called := false
+	f.SetLogoutHandler(func() { called = true })
+	ev := tcell.NewEventKey(tcell.KeyCtrlL, 0, tcell.ModNone)
+	if got := f.handleKey(ev); got != ev || called {
+		t.Fatal("Ctrl+L should not log out while the frame is locked")
+	}
+	f.SetLocked(false)
+	if got := f.handleKey(ev); got != nil || !called {
+		t.Fatal("Ctrl+L did not invoke logout on an unlocked frame")
+	}
+}

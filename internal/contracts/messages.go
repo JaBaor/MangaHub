@@ -30,10 +30,11 @@ const (
 	TypeNewChapter   = "new_chapter"  // server -> client
 
 	// WebSocket
-	TypeJoin  = "join"  // client -> server
-	TypeLeave = "leave" // client -> server
-	TypeChat  = "chat"  // both directions
-	TypeInfo  = "info"  // server -> client (joined/left notices)
+	TypeJoin    = "join"    // client -> server
+	TypeLeave   = "leave"   // client -> server
+	TypeChat    = "chat"    // both directions
+	TypeInfo    = "info"    // server -> client (joined/left notices)
+	TypeHistory = "history" // server -> client (persisted room history)
 
 	// Shared
 	TypeError = "error"
@@ -124,15 +125,17 @@ type UDPMessage struct {
 //	client -> server: {"type":"chat","room":"general","text":"Chapter 26 is out!"}
 //	server -> client: {"type":"chat","room":"general","user":"alice","text":"...","ts":1765456789}
 type WSMessage struct {
-	Type string `json:"type"`
-	Room string `json:"room,omitempty"`
-	User string `json:"user,omitempty"` // set by the server, never trusted from the client
-	Text string `json:"text,omitempty"`
-	TS   int64  `json:"ts,omitempty"` // unix seconds, set by the server
+	Type     string      `json:"type"`
+	Room     string      `json:"room,omitempty"`
+	User     string      `json:"user,omitempty"` // set by the server, never trusted from the client
+	Text     string      `json:"text,omitempty"`
+	TS       int64       `json:"ts,omitempty"` // unix seconds, set by the server
+	Messages []WSMessage `json:"messages,omitempty"`
 }
 
 // MaxChatLen is the longest chat text the server accepts.
 const MaxChatLen = 500
+const MaxRoomLen = 64
 
 // ValidateClient checks a message received from a WebSocket client.
 func (m WSMessage) ValidateClient() error {
@@ -141,12 +144,18 @@ func (m WSMessage) ValidateClient() error {
 		if strings.TrimSpace(m.Room) == "" {
 			return errors.New("room is required")
 		}
+		if len(m.Room) > MaxRoomLen {
+			return fmt.Errorf("room longer than %d characters", MaxRoomLen)
+		}
 	case TypeChat:
 		if strings.TrimSpace(m.Room) == "" {
 			return errors.New("room is required")
 		}
 		if strings.TrimSpace(m.Text) == "" {
 			return errors.New("text is required")
+		}
+		if len(m.Room) > MaxRoomLen {
+			return fmt.Errorf("room longer than %d characters", MaxRoomLen)
 		}
 		if len(m.Text) > MaxChatLen {
 			return fmt.Errorf("text longer than %d characters", MaxChatLen)
@@ -209,6 +218,29 @@ type AuthRequest struct {
 type LoginResponse struct {
 	Token    string `json:"token"`
 	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)
+
+type ReleaseRequest struct {
+	Chapter int `json:"chapter"`
+}
+type ReleaseResponse struct {
+	MangaID       string `json:"manga_id"`
+	Title         string `json:"title"`
+	Chapter       int    `json:"chapter"`
+	PreviousTotal int    `json:"previous_total"`
+	Notified      int    `json:"notified"`
+}
+
+type AdminAccount struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+	Active   bool   `json:"active"`
 }
 
 // LibraryEntry is one row of GET /api/library.

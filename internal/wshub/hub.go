@@ -15,13 +15,22 @@ import (
 )
 
 const clientQueue = 32
+const accountCheckInterval = 10 * time.Second
+
+// ChatStore persists accepted chat messages and reads bounded room history.
+type ChatStore interface {
+	SaveChat(context.Context, int64, string, contracts.WSMessage) error
+	ListChat(context.Context, string, int) ([]contracts.WSMessage, error)
+}
 
 type Client struct {
 	hub      *Hub
 	conn     *websocket.Conn
 	user     string
 	userID   int64
+	token    string
 	send     chan contracts.WSMessage
+	done     chan struct{}
 	closeOne sync.Once
 }
 
@@ -30,19 +39,24 @@ type registration struct {
 	ack    chan struct{}
 }
 type broadcast struct {
-	client  *Client
-	room    string
-	message contracts.WSMessage
+	client    *Client
+	room      string
+	message   contracts.WSMessage
+	errorText string
 }
 
 type Hub struct {
 	verifier   contracts.TokenVerifier
+	chatStore  ChatStore
 	register   chan registration
 	unregister chan *Client
 	broadcast  chan broadcast
 	done       chan struct{}
 	upgrader   websocket.Upgrader
 }
+
+// SetChatStore installs persistent storage before Run starts.
+func (h *Hub) SetChatStore(store ChatStore) { h.chatStore = store }
 
 func NewHub(verifier contracts.TokenVerifier) *Hub {
 	return &Hub{
@@ -71,7 +85,7 @@ func (h *Hub) Run(ctx context.Context) {
 	clients := make(map[*Client]struct{})
 	defer close(h.done)
 	closeClient := func(c *Client) {
-		c.closeOne.Do(func() { close(c.send); _ = c.conn.Close() })
+		c.closeOne.Do(func() { close(c.done); close(c.send); _ = c.conn.Close() })
 	}
 	remove := func(c *Client, announce bool) {
 		if _, ok := clients[c]; !ok {
@@ -107,7 +121,11 @@ func (h *Hub) Run(ctx context.Context) {
 		case event := <-h.broadcast:
 			if event.client != nil {
 				if _, ok := clients[event.client]; ok {
-					h.handleMessage(rooms, event.client, event.message)
+					if event.errorText != "" {
+						h.enqueue(event.client, contracts.WSMessage{Type: contracts.TypeError, Text: event.errorText})
+					} else {
+						h.handleMessage(rooms, event.client, event.message)
+					}
 				}
 			} else {
 				h.queueBroadcast(rooms, event.room, event.message)
@@ -132,6 +150,16 @@ func (h *Hub) handleMessage(rooms map[string]map[*Client]struct{}, c *Client, m 
 			return
 		}
 		members[c] = struct{}{}
+		if h.chatStore != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			history, err := h.chatStore.ListChat(ctx, m.Room, 200)
+			cancel()
+			if err != nil {
+				h.enqueue(c, contracts.WSMessage{Type: contracts.TypeError, Room: m.Room, Text: "could not load chat history"})
+			} else if len(history) > 0 {
+				h.enqueue(c, contracts.WSMessage{Type: contracts.TypeHistory, Room: m.Room, Messages: history})
+			}
+		}
 		h.queueBroadcast(rooms, m.Room, contracts.WSMessage{Type: contracts.TypeInfo, Room: m.Room, User: c.user, Text: c.user + " joined", TS: time.Now().Unix()})
 	case contracts.TypeLeave:
 		members := rooms[m.Room]
@@ -148,7 +176,17 @@ func (h *Hub) handleMessage(rooms map[string]map[*Client]struct{}, c *Client, m 
 			h.enqueue(c, contracts.WSMessage{Type: contracts.TypeError, Room: m.Room, Text: "join the room before chatting"})
 			return
 		}
-		h.queueBroadcast(rooms, m.Room, contracts.WSMessage{Type: contracts.TypeChat, Room: m.Room, User: c.user, Text: m.Text, TS: time.Now().Unix()})
+		msg := contracts.WSMessage{Type: contracts.TypeChat, Room: m.Room, User: c.user, Text: m.Text, TS: time.Now().Unix()}
+		if h.chatStore != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			err := h.chatStore.SaveChat(ctx, c.userID, c.user, msg)
+			cancel()
+			if err != nil {
+				h.enqueue(c, contracts.WSMessage{Type: contracts.TypeError, Room: m.Room, Text: "message could not be saved; please retry"})
+				return
+			}
+		}
+		h.queueBroadcast(rooms, m.Room, msg)
 	}
 }
 
@@ -210,7 +248,7 @@ func (h *Hub) ServeWS(c *gin.Context) {
 	if err != nil {
 		return
 	}
-	client := &Client{hub: h, conn: conn, user: username, userID: userID, send: make(chan contracts.WSMessage, clientQueue)}
+	client := &Client{hub: h, conn: conn, user: username, userID: userID, token: token, send: make(chan contracts.WSMessage, clientQueue), done: make(chan struct{})}
 	ack := make(chan struct{})
 	select {
 	case h.register <- registration{client: client, ack: ack}:
@@ -228,7 +266,31 @@ func (h *Hub) ServeWS(c *gin.Context) {
 		return
 	}
 	go client.writePump()
+	go client.watchAccount()
 	client.readPump()
+}
+
+func (c *Client) watchAccount() {
+	ticker := time.NewTicker(accountCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-c.hub.done:
+			return
+		case <-ticker.C:
+			userID, err := c.hub.verifier.VerifyToken(c.token)
+			if err != nil || userID != c.userID {
+				select {
+				case c.hub.unregister <- c:
+				case <-c.done:
+				case <-c.hub.done:
+				}
+				return
+			}
+		}
+	}
 }
 
 func (c *Client) readPump() {
@@ -248,7 +310,13 @@ func (c *Client) readPump() {
 		}
 		var msg contracts.WSMessage
 		if err := json.Unmarshal(data, &msg); err != nil {
-			c.hub.enqueue(c, contracts.WSMessage{Type: contracts.TypeError, Text: "invalid JSON message"})
+			select {
+			case c.hub.broadcast <- broadcast{client: c, errorText: "invalid JSON message"}:
+			case <-c.done:
+				return
+			case <-c.hub.done:
+				return
+			}
 			continue
 		}
 		select {

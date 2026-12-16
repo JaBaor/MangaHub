@@ -113,11 +113,29 @@ func (c *APIClient) Login(ctx context.Context, username, password string) (contr
 	if err != nil {
 		return contracts.LoginResponse{}, err
 	}
-	if response.Token == "" || response.Username == "" {
+	if response.Token == "" || response.Username == "" || (response.Role != contracts.RoleUser && response.Role != contracts.RoleAdmin) {
 		return contracts.LoginResponse{}, errors.New("backend returned an incomplete login response")
 	}
 	c.SetToken(response.Token)
 	return response, nil
+}
+
+func (c *APIClient) PublishRelease(ctx context.Context, mangaID string, chapter int) (contracts.ReleaseResponse, error) {
+	var response contracts.ReleaseResponse
+	err := c.do(ctx, http.MethodPost, "/api/admin/manga/"+url.PathEscape(mangaID)+"/release", contracts.ReleaseRequest{Chapter: chapter}, true, &response)
+	return response, err
+}
+
+func (c *APIClient) AdminAccounts(ctx context.Context) ([]contracts.AdminAccount, error) {
+	var response []contracts.AdminAccount
+	err := c.do(ctx, http.MethodGet, "/api/admin/users", nil, true, &response)
+	return response, err
+}
+
+func (c *APIClient) SetAccountActive(ctx context.Context, username string, active bool) error {
+	return c.do(ctx, http.MethodPut, "/api/admin/users/"+url.PathEscape(username)+"/active", struct {
+		Active bool `json:"active"`
+	}{Active: active}, true, nil)
 }
 
 func (c *APIClient) SearchManga(ctx context.Context, query string) ([]contracts.Manga, error) {

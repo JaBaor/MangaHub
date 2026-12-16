@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -21,13 +22,15 @@ type Identity struct {
 	Username string
 }
 type claims struct {
-	Username string `json:"username"`
+	Username    string `json:"username"`
+	AuthVersion int64  `json:"auth_version"`
 	jwt.RegisteredClaims
 }
 type Auth struct {
 	secret []byte
 	ttl    time.Duration
 	cfg    *config.Config
+	users  *Users
 }
 
 func NewAuth(cfg *config.Config) (*Auth, error) {
@@ -40,9 +43,18 @@ func NewAuth(cfg *config.Config) (*Auth, error) {
 	return &Auth{secret: []byte(cfg.JWTSecret), ttl: cfg.JWTTTL, cfg: cfg}, nil
 }
 
+func (a *Auth) Role(username string) string {
+	if a.cfg.IsAdmin(username) {
+		return contracts.RoleAdmin
+	}
+	return contracts.RoleUser
+}
+
+func (a *Auth) SetUsers(users *Users) { a.users = users }
+
 func (a *Auth) Issue(user User) (string, error) {
 	now := time.Now()
-	c := claims{Username: user.Username, RegisteredClaims: jwt.RegisteredClaims{Issuer: issuer, Subject: strconv.FormatInt(user.ID, 10), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(a.ttl))}}
+	c := claims{Username: user.Username, AuthVersion: user.AuthVersion, RegisteredClaims: jwt.RegisteredClaims{Issuer: issuer, Subject: strconv.FormatInt(user.ID, 10), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(a.ttl))}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(a.secret)
 }
 
@@ -54,8 +66,16 @@ func (a *Auth) Verify(raw string) (Identity, error) {
 		return Identity{}, errors.New("invalid or expired token")
 	}
 	id, err := strconv.ParseInt(c.Subject, 10, 64)
-	if err != nil || id <= 0 || !usernamePattern.MatchString(c.Username) {
+	if err != nil || id <= 0 || c.AuthVersion <= 0 || !usernamePattern.MatchString(c.Username) {
 		return Identity{}, errors.New("invalid identity")
+	}
+	if a.users != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		active := c.AuthVersion > 0 && a.users.IsActive(ctx, id, c.Username, c.AuthVersion)
+		cancel()
+		if !active {
+			return Identity{}, errors.New("account is disabled or no longer exists")
+		}
 	}
 	return Identity{UserID: id, Username: c.Username}, nil
 }

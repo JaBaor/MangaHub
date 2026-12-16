@@ -47,10 +47,16 @@ type application struct {
 	connectionView                 *tview.TextView
 	notificationsView              *tview.TextView
 	chatView                       *tview.TextView
+	releaseManga, releaseChapter   *tview.InputField
+	adminAccounts                  []contracts.AdminAccount
+	adminAccountList               *tview.List
+	adminAccountToggle             *tview.Button
+	adminStatus                    *tview.TextView
 
-	mangaResults   []contracts.Manga
-	libraryEntries []contracts.LibraryEntry
-	searchSequence uint64
+	mangaResults     []contracts.Manga
+	libraryEntries   []contracts.LibraryEntry
+	searchSequence   uint64
+	logoutInProgress bool
 }
 
 // NewApplication builds the real TUI and selects the login screen.
@@ -69,6 +75,7 @@ func NewApplication(cfg *config.Config) (*Frame, error) {
 	a.addDiscussionScreen()
 	a.addNotificationsScreen()
 	a.addConnectionScreen()
+	a.addAdminScreen()
 	frame.SetContextKeyHandler(func(active string, event *tcell.EventKey) bool {
 		if active == "library" && event.Rune() == 'u' && app.GetFocus() == a.libraryList {
 			a.updateSelectedProgress()
@@ -76,6 +83,7 @@ func NewApplication(cfg *config.Config) (*Frame, error) {
 		}
 		return false
 	})
+	frame.SetLogoutHandler(a.logout)
 	frame.Show("login")
 	frame.SetOnStop(a.stopTransports)
 	return frame, nil
@@ -113,6 +121,10 @@ func (a *application) addRegisterScreen() {
 }
 
 func (a *application) login() {
+	if a.logoutInProgress {
+		a.frame.Toast("Please wait for sign-out to finish.", LevelInfo, 3*time.Second)
+		return
+	}
 	username, password := strings.TrimSpace(a.loginName.GetText()), a.loginPassword.GetText()
 	if username == "" || password == "" {
 		a.frame.Toast("Enter your username and password.", LevelWarn, 4*time.Second)
@@ -129,7 +141,12 @@ func (a *application) login() {
 				a.frame.Toast(err.Error(), LevelError, 6*time.Second)
 				return
 			}
-			a.frame.SetUser(response.Username)
+			displayName := response.Username
+			if response.Role == contracts.RoleAdmin {
+				displayName += " (Admin)"
+			}
+			a.frame.SetUser(displayName)
+			a.frame.SetScreenHidden("admin", response.Role != contracts.RoleAdmin)
 			a.frame.SetConnection(Connected)
 			a.startTransports(response.Token)
 			a.frame.SetLocked(false)
@@ -423,7 +440,13 @@ func (a *application) startTransports(token string) {
 	a.transportContext = ctx
 	var tcp *client.TCPClient
 	tcp = client.NewTCPClient(a.cfg.TCPServer, token, func(ev contracts.TCPMessage) {
+		if ctx.Err() != nil {
+			return
+		}
 		a.frame.QueueUpdateDraw(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			for i := range a.libraryEntries {
 				if a.libraryEntries[i].MangaID != ev.MangaID {
 					continue
@@ -439,6 +462,9 @@ func (a *application) startTransports(token string) {
 			}
 		})
 	}, func(connected bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		if connected {
 			a.api.SetSessionID(tcp.SessionID())
 			a.frame.SetConnection(Connected)
@@ -452,17 +478,30 @@ func (a *application) startTransports(token string) {
 	go func() { defer a.transportWG.Done(); tcp.Start(ctx) }()
 
 	a.wsClient = client.NewWSClient(a.cfg.WSURL, token, func(msg contracts.WSMessage) {
+		if ctx.Err() != nil {
+			return
+		}
 		a.frame.QueueUpdateDraw(func() {
-			stamp := time.Unix(msg.TS, 0).Local().Format("15:04")
-			user := msg.User
-			if user == "" {
-				user = "system"
+			if ctx.Err() != nil {
+				return
 			}
-			line := fmt.Sprintf("%s  %s  %s\n", style.Tag(style.Muted, tview.Escape(stamp)), style.Tag(style.UserColor(user), tview.Escape(user)), tview.Escape(msg.Text))
-			fmt.Fprint(a.chatView, line)
-			a.chatView.ScrollToEnd()
+			if msg.Room != "" && msg.Room != a.selectedChatRoom() {
+				return
+			}
+			if msg.Type == contracts.TypeHistory {
+				a.chatView.Clear()
+				for _, old := range msg.Messages {
+					a.appendChatMessage(old)
+				}
+				a.chatView.ScrollToEnd()
+				return
+			}
+			a.appendChatMessage(msg)
 		})
 	}, func(connected bool) {
+		if ctx.Err() != nil {
+			return
+		}
 		if connected {
 			a.frame.SetConnection(Connected)
 		} else {
@@ -475,7 +514,13 @@ func (a *application) startTransports(token string) {
 	go func() { defer a.transportWG.Done(); ws.Start(ctx) }()
 
 	udp := client.NewUDPClient(a.cfg.UDPServer, token, func(msg contracts.UDPMessage) {
+		if ctx.Err() != nil {
+			return
+		}
 		a.frame.QueueUpdateDraw(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			title := msg.Title
 			if title == "" {
 				title = msg.MangaID
@@ -490,6 +535,9 @@ func (a *application) startTransports(token string) {
 			return
 		}
 		a.frame.QueueUpdateDraw(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			a.alertsEnabled = subscribed
 			if subscribed {
 				a.frame.SetConnection(Connected)
@@ -514,6 +562,17 @@ func (a *application) startTransports(token string) {
 	}()
 }
 
+func (a *application) appendChatMessage(msg contracts.WSMessage) {
+	stamp := time.Unix(msg.TS, 0).Local().Format("15:04")
+	user := msg.User
+	if user == "" {
+		user = "system"
+	}
+	line := fmt.Sprintf("%s  %s  %s\n", style.Tag(style.Muted, tview.Escape(stamp)), style.Tag(style.UserColor(user), tview.Escape(user)), tview.Escape(msg.Text))
+	fmt.Fprint(a.chatView, line)
+	a.chatView.ScrollToEnd()
+}
+
 func (a *application) stopTransports() {
 	if a.transportCancel != nil {
 		a.transportCancel()
@@ -536,11 +595,66 @@ func (a *application) stopTransports() {
 	a.transportWG.Wait()
 }
 
+func (a *application) logout() {
+	if a.logoutInProgress {
+		return
+	}
+	a.logoutInProgress = true
+	a.api.SetToken("")
+	a.api.SetSessionID("")
+	cancel := a.transportCancel
+	tcp, ws, udp := a.tcpClient, a.wsClient, a.udpClient
+	a.transportCancel, a.transportContext = nil, nil
+	a.tcpClient, a.wsClient, a.udpClient = nil, nil, nil
+	if cancel != nil {
+		cancel()
+	}
+
+	// Clear user-specific widgets before another account can sign in.
+	a.alertsEnabled, a.alertCount = false, 0
+	a.libraryEntries, a.adminAccounts = nil, nil
+	a.libraryList.Clear()
+	a.libraryDetails.Clear()
+	a.chatView.Clear()
+	a.notificationsView.Clear()
+	a.adminAccountList.Clear()
+	a.adminStatus.Clear()
+	a.alertsToggle.SetLabel("Subscribe to chapter alerts")
+	a.loginName.SetText("")
+	a.loginPassword.SetText("")
+	a.previousChatRoom = "general"
+	a.chatRoom.SetCurrentOption(0)
+	a.frame.SetBadge("alerts", 0)
+	a.frame.SetScreenHidden("admin", true)
+	a.frame.SetUser("")
+	a.frame.SetConnection(Disconnected)
+	a.frame.SetLocked(true)
+	a.frame.Show("login")
+
+	go func() {
+		if tcp != nil {
+			tcp.Stop()
+		}
+		if ws != nil {
+			ws.Stop()
+		}
+		if udp != nil {
+			udp.Unsubscribe()
+		}
+		a.transportWG.Wait()
+		a.frame.QueueUpdateDraw(func() {
+			a.logoutInProgress = false
+			a.frame.Toast("Signed out.", LevelInfo, 3*time.Second)
+		})
+	}()
+}
+
 func (a *application) addDiscussionScreen() {
 	a.chatView = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
 	StylePanel(a.chatView.Box, "Discussion")
 	a.chatRoom = tview.NewDropDown().SetLabel("Room: ").SetFieldWidth(22)
 	a.chatRoom.SetOptions([]string{"general", "announcements", "recommendations"}, func(option string, _ int) {
+		a.chatView.Clear()
 		if a.wsClient == nil {
 			return
 		}
@@ -710,6 +824,133 @@ func (a *application) checkConnection() {
 			a.frame.SetConnection(Connected)
 			a.connectionView.SetText("[green]Backend reachable.[-]\n\nHealth check succeeded.")
 			a.frame.Toast("Backend is reachable.", LevelSuccess, 4*time.Second)
+		})
+	}()
+}
+
+func (a *application) addAdminScreen() {
+	a.releaseManga = tview.NewInputField().SetLabel("Manga ID  ").SetPlaceholder("e.g. one-piece").SetFieldWidth(32)
+	a.releaseChapter = tview.NewInputField().SetLabel("New total chapter  ").SetPlaceholder("e.g. 1101").SetFieldWidth(12)
+	publish := tview.NewButton("Publish chapter release").SetSelectedFunc(a.publishChapterRelease)
+	accountHeading := tview.NewTextView().SetText("User accounts (passwords are never shown)")
+	a.adminAccountList = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true)
+	a.adminAccountToggle = tview.NewButton("Select an account").SetDisabled(true).SetSelectedFunc(a.toggleSelectedAccount)
+	a.adminStatus = tview.NewTextView().SetDynamicColors(true).SetWrap(true)
+	a.adminAccountList.SetChangedFunc(func(index int, _, _ string, _ rune) {
+		if index < 0 || index >= len(a.adminAccounts) {
+			a.adminAccountToggle.SetLabel("Select an account")
+			a.adminAccountToggle.SetDisabled(true)
+			return
+		}
+		account := a.adminAccounts[index]
+		if account.Role == contracts.RoleAdmin {
+			a.adminAccountToggle.SetLabel("Configured admins cannot be disabled")
+			a.adminAccountToggle.SetDisabled(true)
+			return
+		}
+		a.adminAccountToggle.SetDisabled(false)
+		if account.Active {
+			a.adminAccountToggle.SetLabel("Disable " + account.Username)
+		} else {
+			a.adminAccountToggle.SetLabel("Enable " + account.Username)
+		}
+	})
+	left := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(a.releaseManga, 1, 0, true).
+		AddItem(a.releaseChapter, 1, 0, true).
+		AddItem(publish, 3, 0, true).
+		AddItem(a.adminStatus, 0, 1, true)
+	right := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(accountHeading, 1, 0, false).
+		AddItem(a.adminAccountList, 0, 1, true).
+		AddItem(a.adminAccountToggle, 3, 0, true)
+	body := tview.NewFlex().AddItem(left, 0, 1, true).AddItem(right, 0, 1, true)
+	a.frame.AddScreen(Screen{
+		Name: "admin", Title: "Admin", Body: body, Hidden: true,
+		FocusOrder: []tview.Primitive{a.releaseManga, a.releaseChapter, publish, a.adminAccountList, a.adminAccountToggle}, InitialFocus: a.releaseManga,
+		Hints:  []Hint{{"enter", "activate control"}, {"↑↓", "select account"}},
+		OnShow: a.loadAdminAccounts,
+	})
+}
+
+func (a *application) publishChapterRelease() {
+	id := strings.TrimSpace(a.releaseManga.GetText())
+	chapter, err := strconv.Atoi(strings.TrimSpace(a.releaseChapter.GetText()))
+	if id == "" || err != nil || chapter < 1 {
+		a.adminStatus.SetText("[red]Enter a manga ID and positive chapter total.[-]")
+		return
+	}
+	a.adminStatus.SetText("[yellow]Publishing release…[-]")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		defer cancel()
+		response, err := a.api.PublishRelease(ctx, id, chapter)
+		a.frame.QueueUpdateDraw(func() {
+			if err != nil {
+				a.adminStatus.SetText("[red]Release failed: " + tview.Escape(err.Error()) + "[-]")
+				return
+			}
+			a.adminStatus.SetText(fmt.Sprintf("[green]%s chapter %d published. UDP alert attempts: %d (best effort).[-]", tview.Escape(response.Title), response.Chapter, response.Notified))
+			a.frame.Toast("Chapter release published.", LevelSuccess, 4*time.Second)
+		})
+	}()
+}
+
+func (a *application) loadAdminAccounts() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		defer cancel()
+		accounts, err := a.api.AdminAccounts(ctx)
+		a.frame.QueueUpdateDraw(func() {
+			if err != nil {
+				a.adminStatus.SetText("[red]Could not load accounts: " + tview.Escape(err.Error()) + "[-]")
+				return
+			}
+			a.adminAccounts = accounts
+			a.adminAccountList.Clear()
+			for _, account := range accounts {
+				state := "disabled"
+				if account.Active {
+					state = "active"
+				}
+				a.adminAccountList.AddItem(account.Username+"  ("+account.Role+", "+state+")", "", 0, nil)
+			}
+			if len(accounts) == 0 {
+				a.adminStatus.SetText("No accounts found.")
+				return
+			}
+			a.adminAccountList.SetCurrentItem(0)
+		})
+	}()
+}
+
+func (a *application) toggleSelectedAccount() {
+	index := a.adminAccountList.GetCurrentItem()
+	if index < 0 || index >= len(a.adminAccounts) {
+		return
+	}
+	account := a.adminAccounts[index]
+	if account.Role == contracts.RoleAdmin {
+		return
+	}
+	active := !account.Active
+	a.adminAccountToggle.SetDisabled(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		defer cancel()
+		err := a.api.SetAccountActive(ctx, account.Username, active)
+		a.frame.QueueUpdateDraw(func() {
+			if err != nil {
+				a.adminStatus.SetText("[red]Account update failed: " + tview.Escape(err.Error()) + "[-]")
+				a.adminAccountToggle.SetDisabled(false)
+				return
+			}
+			if active {
+				a.adminStatus.SetText("[green]Account disabled. HTTP access is blocked immediately; existing realtime connections end on reconnect.[-]")
+			} else {
+				a.adminStatus.SetText("[green]Account enabled.[-]")
+			}
+			a.loadAdminAccounts()
 		})
 	}()
 }

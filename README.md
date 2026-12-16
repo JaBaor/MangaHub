@@ -126,8 +126,11 @@ All addresses can be changed in `.env`. The client endpoints use `MANGAHUB_API_U
 - Sign in or create an account on the first screen.
 - Search the catalog, select a title for details, and press `a` to add it to your library.
 - In the library, press `u` to update chapter progress and status. Progress updates are pushed to the user's other connected sessions.
-- Open **Discussion**, choose `general`, `announcements`, or `recommendations` from the room selector, and chat there. The feed has focus by default; press `i` or Enter to focus the input, Enter to send, and Esc to return to the feed.
+- Open **Discussion**, choose `general`, `announcements`, or `recommendations` from the room selector, and chat there. Messages are stored in the backend database and the most recent 200 messages for a room load when you join, including after signing out or restarting. The feed has focus by default; press `i` or Enter to focus the input, Enter to send, and Esc to return to the feed.
 - The TUI subscribes to chapter alerts after sign-in. Use the button on **Notifications** to unsubscribe or subscribe again. New alerts appear in the screen and set its unread badge. UDP alerts are best-effort and do not guarantee delivery.
+- Press `Tab` / `Shift+Tab` to move between focusable controls on a screen.
+- Press `Ctrl+L` to log out and return to sign-in without stopping the server; press `q` to quit the TUI.
+- Admin accounts see an **Admin** screen for account status and chapter releases. Configure admin usernames with `MANGAHUB_ADMIN_USERS`, create each admin locally with the `-create-admin` command below, and sign in again. Admins can view accounts, disable or re-enable regular accounts, and publish chapter releases that update the catalog and send best-effort UDP alerts to subscribers. Configured admin accounts cannot be disabled. Disabled accounts cannot sign in or make authenticated HTTP requests; existing TCP and WebSocket sessions are checked and closed within about 10 seconds, and UDP subscriptions are removed when the next release is broadcast. Re-enabled users must sign in again to get a new token.
 - Use `1`-`9` or `Ctrl+N` / `Ctrl+P` to change screens, `h` for help, and `q` to quit.
 - The JWT is held in memory by each TUI process.
 
@@ -166,3 +169,5 @@ Remove-Item Env:MANGAHUB_ADMIN_PASSWORD
 ```
 
 Replace `admin` with a username listed in `MANGAHUB_ADMIN_USERS`. The backend must be configured with the same `.env` used for normal operation.
+
+Only usernames listed in `MANGAHUB_ADMIN_USERS` receive the admin role; regular users cannot grant themselves admin access. The Admin screen calls authenticated admin-only endpoints, and the backend checks the role on every HTTP request.

@@ -65,6 +65,7 @@ func TestWSValidateClient(t *testing.T) {
 		{Type: TypeChat, Room: "", Text: "hi"},
 		{Type: TypeChat, Room: "general", Text: "  "},
 		{Type: TypeChat, Room: "general", Text: strings.Repeat("a", MaxChatLen+1)},
+		{Type: TypeChat, Room: strings.Repeat("r", MaxRoomLen+1), Text: "hi"},
 		{Type: TypeJoin},
 		{Type: "teleport", Room: "general"},
 	}

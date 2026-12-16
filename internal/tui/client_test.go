@@ -69,6 +69,7 @@ func TestAPIClientLoginKeepsTokenForAuthenticatedRequests(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{
 				"token":    "issued-token",
 				"username": "reader",
+				"role":     "user",
 			})
 		case "/api/manga":
 			if got := r.Header.Get("Authorization"); got != "Bearer issued-token" {
@@ -89,8 +90,8 @@ func TestAPIClientLoginKeepsTokenForAuthenticatedRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Username != "reader" {
-		t.Fatalf("login username = %q, want reader", response.Username)
+	if response.Username != "reader" || response.Role != contracts.RoleUser {
+		t.Fatalf("login identity = %+v, want reader/user", response)
 	}
 	if _, err := client.SearchManga(context.Background(), ""); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,7 @@ a field, change it there, update this file, and tell your partner.
 | Program | Listens on | Owns |
 |---|---|---|
 | `cmd/catalog` | gRPC `:9092` | catalog SQLite (`manga`) |
-| `cmd/backend` | HTTP + WS `:8080`, TCP `:9090`, UDP `:9091` | backend SQLite (`users`, `user_library`) |
+| `cmd/backend` | HTTP + WS `:8080`, TCP `:9090`, UDP `:9091` | backend SQLite (`users`, `user_library`, `chat_messages`) |
 | `cmd/tui` | none | nothing persistent (JWT held in memory) |
 
 Request path for discovery: TUI -> (HTTP) Gin -> (gRPC, with deadline) Catalog.
@@ -34,7 +34,18 @@ Every non-2xx response is JSON:
 | 500 | `internal` | anything unexpected |
 
 Auth: `Authorization: Bearer <jwt>`. The user identity always comes from the
-verified JWT, never from a client-supplied user ID.
+verified JWT, never from a client-supplied user ID. Login returns `role: user`
+or `role: admin`; admin usernames are configured by `MANGAHUB_ADMIN_USERS` and
+provisioned locally, never through public registration.
+
+Admin endpoints: `GET /api/admin/users` lists usernames, configured role, and
+active state. `PUT /api/admin/users/:username/active` with `{"active":false}`
+disables a regular account; configured admins cannot be disabled. Disabled
+accounts cannot log in or use authenticated HTTP routes. Existing TCP and
+WebSocket sessions are revalidated every 10 seconds and then closed. UDP
+subscriptions are revalidated and removed on the next release broadcast. An
+account status change increments its token version, so re-enabled users must
+sign in again.
 
 Library statuses: `plan-to-read`, `reading`, `completed`.
 
@@ -86,12 +97,16 @@ client -> {"type":"leave","room":"general"}
 server -> {"type":"chat","room":"general","user":"alice","text":"...","ts":1765456789}
 server -> {"type":"info","room":"general","text":"bob joined"}
 server -> {"type":"error","text":"..."}
+server -> {"type":"history","room":"general","messages":[...recent chat messages...]}
 ```
 
 - The server sets `user` and `ts`; it ignores any `user` sent by the client.
 - A client receives only messages for rooms it has joined. Messages to a room
   the sender has not joined are rejected.
 - Max text length: 500 characters. A disconnected client is removed from every room.
+- Accepted chat messages are persisted in backend SQLite. Joining a room returns
+  its latest 200 messages to that client only. History is room-scoped and survives
+  client and backend restarts.
 
 ## 6. gRPC catalog (Member A)
 
@@ -114,6 +129,7 @@ Regenerate stubs with `make proto` and commit the generated files.
 | `manga` | catalog service | seed JSON imported only if empty |
 | `users` | Gin backend | bcrypt hash, never plaintext |
 | `user_library` | Gin backend | `UNIQUE(user_id, manga_id)`, `version`, `updated_at` |
+| `chat_messages` | Gin backend | room, verified user, text, and Unix timestamp |
 
 ## 8. Working agreements
 

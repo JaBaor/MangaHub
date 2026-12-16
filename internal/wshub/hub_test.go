@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,32 @@ import (
 )
 
 type testVerifier struct{}
+
+type memoryChatStore struct {
+	mu       sync.Mutex
+	messages []contracts.WSMessage
+}
+
+func (s *memoryChatStore) SaveChat(_ context.Context, _ int64, _ string, m contracts.WSMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.messages = append(s.messages, m)
+	return nil
+}
+func (s *memoryChatStore) ListChat(_ context.Context, room string, limit int) ([]contracts.WSMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result []contracts.WSMessage
+	for _, m := range s.messages {
+		if m.Room == room {
+			result = append(result, m)
+		}
+	}
+	if len(result) > limit {
+		result = result[len(result)-limit:]
+	}
+	return append([]contracts.WSMessage(nil), result...), nil
+}
 
 func (testVerifier) VerifyToken(token string) (int64, error) {
 	switch token {
@@ -33,11 +60,14 @@ func (v testVerifier) VerifyIdentityToken(token string) (int64, string, error) {
 	return id, map[int64]string{1: "alice", 2: "bob", 3: "charlie"}[id], err
 }
 
-func testServer(t *testing.T) (*Hub, *httptest.Server) {
+func testServer(t *testing.T, stores ...ChatStore) (*Hub, *httptest.Server) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	ctx, cancel := context.WithCancel(context.Background())
 	h := NewHub(testVerifier{})
+	if len(stores) > 0 {
+		h.SetChatStore(stores[0])
+	}
 	go h.Run(ctx)
 	r := gin.New()
 	r.GET("/ws", h.ServeWS)
@@ -168,6 +198,35 @@ func TestBadTokenReturnsJSON401BeforeUpgrade(t *testing.T) {
 	}
 	if body.Error.Code != contracts.CodeUnauthenticated {
 		t.Fatalf("body=%+v", body)
+	}
+}
+
+func TestPersistedRoomHistoryIsLoadedOnlyForJoinedRoom(t *testing.T) {
+	store := &memoryChatStore{}
+	_, srv := testServer(t, store)
+	alice := dialChat(t, srv.URL, "alice-token")
+	sendChat(t, alice, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeInfo })
+	sendChat(t, alice, contracts.WSMessage{Type: contracts.TypeChat, Room: "general", Text: "saved message"})
+	readChatUntil(t, alice, func(m contracts.WSMessage) bool { return m.Type == contracts.TypeChat && m.Text == "saved message" })
+
+	bob := dialChat(t, srv.URL, "bob-token")
+	sendChat(t, bob, contracts.WSMessage{Type: contracts.TypeJoin, Room: "general"})
+	history := readChat(t, bob)
+	if history.Type != contracts.TypeHistory || len(history.Messages) != 1 || history.Messages[0].User != "alice" || history.Messages[0].Text != "saved message" {
+		t.Fatalf("unexpected persisted history: %+v", history)
+	}
+
+	charlie := dialChat(t, srv.URL, "charlie-token")
+	sendChat(t, charlie, contracts.WSMessage{Type: contracts.TypeJoin, Room: "other"})
+	for {
+		message := readChat(t, charlie)
+		if message.Type == contracts.TypeHistory {
+			t.Fatalf("history crossed rooms: %+v", message)
+		}
+		if message.Type == contracts.TypeInfo {
+			break
+		}
 	}
 }
 

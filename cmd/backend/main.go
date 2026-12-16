@@ -49,6 +49,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	auth.SetUsers(users)
 	if *createAdmin != "" {
 		password := os.Getenv("MANGAHUB_ADMIN_PASSWORD")
 		if password == "" {
@@ -77,6 +78,7 @@ func run() error {
 	tcpDone := make(chan error, 1)
 	go func() { tcpDone <- tcpHub.Serve(stop, cfg.TCPAddr) }()
 	chatHub := wshub.NewHub(auth)
+	chatHub.SetChatStore(api.NewChatRepository(db))
 	go chatHub.Run(stop)
 	router.GET("/ws", chatHub.ServeWS)
 	api.MountLibrary(router, auth, api.NewLibraryRepository(db), catalogClient, tcpHub)

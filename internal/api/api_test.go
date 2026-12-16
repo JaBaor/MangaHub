@@ -37,6 +37,7 @@ func fixture(t *testing.T) (*sql.DB, *Users, *Auth, *gin.Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	auth.SetUsers(users)
 	r := NewRouter(users, auth)
 	// Test-only routes exercise middleware without exposing extra production APIs.
 	r.GET("/test/private", auth.Middleware(), func(c *gin.Context) {
@@ -75,7 +76,11 @@ func login(t *testing.T, r *gin.Engine, name string) string {
 	t.Helper()
 	w := request(t, r, "POST", "/api/auth/login", credentials(name, testPassword), "", 200, "")
 	var p contracts.LoginResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Username != name || p.Token == "" {
+	wantRole := contracts.RoleUser
+	if name == "admin" {
+		wantRole = contracts.RoleAdmin
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Username != name || p.Token == "" || p.Role != wantRole {
 		t.Fatal("invalid login response")
 	}
 	return p.Token
@@ -159,6 +164,31 @@ func TestAdminAuthorization(t *testing.T) {
 		t.Fatal("non-admin provisioned")
 	}
 }
+
+func TestAdminCanViewAndDisableUserAccounts(t *testing.T) {
+	_, users, _, r := fixture(t)
+	request(t, r, "POST", "/api/auth/register", credentials("alice", testPassword), "", 201, "")
+	adminToken := ""
+	if err := users.ProvisionAdmin(context.Background(), "admin", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	adminToken = login(t, r, "admin")
+	aliceToken := login(t, r, "alice")
+	request(t, r, "GET", "/api/admin/users", "", aliceToken, 403, contracts.CodeForbidden)
+	w := request(t, r, "GET", "/api/admin/users", "", adminToken, 200, "")
+	if !strings.Contains(w.Body.String(), `"username":"alice"`) || !strings.Contains(w.Body.String(), `"role":"user"`) {
+		t.Fatal(w.Body.String())
+	}
+	request(t, r, "PUT", "/api/admin/users/alice/active", `{"active":false}`, adminToken, 200, "")
+	request(t, r, "GET", "/test/private", "", aliceToken, 401, contracts.CodeUnauthenticated)
+	request(t, r, "POST", "/api/auth/login", credentials("alice", testPassword), "", 401, contracts.CodeUnauthenticated)
+	request(t, r, "PUT", "/api/admin/users/alice/active", `{"active":true}`, adminToken, 200, "")
+	request(t, r, "GET", "/test/private", "", aliceToken, 401, contracts.CodeUnauthenticated)
+	newAliceToken := login(t, r, "alice")
+	request(t, r, "GET", "/test/private", "", newAliceToken, 200, "")
+	request(t, r, "PUT", "/api/admin/users/admin/active", `{"active":false}`, adminToken, 403, contracts.CodeForbidden)
+	request(t, r, "PUT", "/api/admin/users/admin/active", `{"active":true}`, adminToken, 403, contracts.CodeForbidden)
+}
 func TestBackendPersistence(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "backend.db")
@@ -210,4 +240,34 @@ func TestBackendPersistence(t *testing.T) {
 		t.Fatal("library did not persist", err)
 	}
 	t.Log("user and library row survived database restart")
+}
+
+func TestOpenDatabaseMigratesExistingUsersTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO users(id,username,password_hash,created_at) VALUES(1,'legacy','hash','2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenDatabase(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var active bool
+	var version int64
+	if err := db.QueryRow(`SELECT active,auth_version FROM users WHERE username='legacy'`).Scan(&active, &version); err != nil || !active || version != 1 {
+		t.Fatalf("existing account was not migrated: active=%v version=%d err=%v", active, version, err)
+	}
+	if _, err := NewChatRepository(db).ListChat(context.Background(), "general", maxRoomHistory); err != nil {
+		t.Fatalf("chat storage schema missing after migration: %v", err)
+	}
 }

@@ -17,14 +17,16 @@ import (
 )
 
 const (
-	maxLineLength = 64 * 1024
-	sendQueueSize = 16
-	authTimeout   = 5 * time.Second
+	maxLineLength        = 64 * 1024
+	sendQueueSize        = 16
+	authTimeout          = 5 * time.Second
+	accountCheckInterval = 10 * time.Second
 )
 
 type session struct {
 	id     string
 	userID int64
+	token  string
 	conn   net.Conn
 	send   chan contracts.TCPMessage
 	done   chan struct{}
@@ -110,12 +112,13 @@ func (h *Hub) handleConn(ctx context.Context, conn net.Conn) {
 		h.writeError(conn, "could not create session")
 		return
 	}
-	s := &session{id: id, userID: userID, conn: conn, send: make(chan contracts.TCPMessage, sendQueueSize), done: make(chan struct{})}
+	s := &session{id: id, userID: userID, token: auth.Token, conn: conn, send: make(chan contracts.TCPMessage, sendQueueSize), done: make(chan struct{})}
 	if err := writeMessage(conn, contracts.TCPMessage{Type: contracts.TypeAuthOK, SessionID: id}); err != nil {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	h.add(s)
+	go h.watchAccount(s)
 	stopCancellation := context.AfterFunc(ctx, func() { h.remove(s) })
 	defer stopCancellation()
 	writerDone := make(chan struct{})
@@ -135,6 +138,23 @@ func (h *Hub) handleConn(ctx context.Context, conn net.Conn) {
 		// The authenticated connection is server-push only; ignore later client messages.
 		if ctx.Err() != nil {
 			return
+		}
+	}
+}
+
+func (h *Hub) watchAccount(s *session) {
+	ticker := time.NewTicker(accountCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			userID, err := h.verifier.VerifyToken(s.token)
+			if err != nil || userID != s.userID {
+				h.remove(s)
+				return
+			}
 		}
 	}
 }

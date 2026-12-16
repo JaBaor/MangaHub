@@ -96,6 +96,7 @@ type Frame struct {
 
 	helpOpen          bool // only touched on the UI goroutine
 	onStop            func()
+	logoutHandler     func()
 	contextKeyHandler func(active string, ev *tcell.EventKey) bool
 }
 
@@ -135,6 +136,19 @@ func (f *Frame) AddScreen(s Screen) {
 	f.screens = append(f.screens, s)
 	f.mu.Unlock()
 	f.pages.AddPage(s.Name, s.Body, true, false)
+}
+
+// SetScreenHidden controls whether a screen appears in the tab bar and keyboard cycle.
+func (f *Frame) SetScreenHidden(name string, hidden bool) {
+	f.mu.Lock()
+	for i := range f.screens {
+		if f.screens[i].Name == name {
+			f.screens[i].Hidden = hidden
+			break
+		}
+	}
+	f.mu.Unlock()
+	f.render()
 }
 
 // Show switches to the named screen and focuses its body.
@@ -251,6 +265,9 @@ func (f *Frame) SetContextKeyHandler(fn func(active string, ev *tcell.EventKey) 
 	f.contextKeyHandler = fn
 }
 
+// SetLogoutHandler registers the Ctrl+L action for authenticated screens.
+func (f *Frame) SetLogoutHandler(fn func()) { f.logoutHandler = fn }
+
 // QueueUpdateDraw marshals a callback onto tview's UI goroutine. Call it from
 // network goroutines; callbacks already running on the UI goroutine must not
 // call it synchronously.
@@ -321,7 +338,7 @@ func (f *Frame) render() {
 		}
 	}
 	if !f.locked {
-		hints = append(hints, Hint{"h", "help"}, Hint{"q", "quit"})
+		hints = append(hints, Hint{"ctrl+l", "log out"}, Hint{"h", "help"}, Hint{"q", "quit"})
 	}
 	parts := make([]string, 0, len(hints))
 	for _, h := range hints {
@@ -354,6 +371,13 @@ func (f *Frame) handleKey(ev *tcell.EventKey) *tcell.EventKey {
 	locked := f.locked
 	f.mu.Unlock()
 	if locked {
+		return ev
+	}
+	if ev.Key() == tcell.KeyCtrlL {
+		if f.logoutHandler != nil {
+			f.logoutHandler()
+			return nil
+		}
 		return ev
 	}
 	if ev.Key() == tcell.KeyTab || ev.Key() == tcell.KeyBacktab || (ev.Key() == tcell.KeyRune && ev.Rune() == '\t') {
@@ -497,6 +521,7 @@ func helpText() string {
 	}
 	return row("1-9", "switch screen") +
 		row("ctrl+n/p", "next / previous screen") +
+		row("ctrl+l", "log out") +
 		row("h or ?", "toggle this help") +
 		row("q", "quit (not while typing)") +
 		row("esc", "close overlay / go back") +
