@@ -311,6 +311,9 @@ func (a *application) addLibraryScreen() {
 			case 'u':
 				a.updateSelectedProgress()
 				return nil
+			case 'd':
+				a.removeSelectedManga()
+				return nil
 			case 'r':
 				a.loadLibrary()
 				return nil
@@ -327,7 +330,7 @@ func (a *application) addLibraryScreen() {
 	a.frame.AddScreen(Screen{
 		Name: "library", Title: "Library", Body: body,
 		FocusOrder: []tview.Primitive{a.libraryList, a.libraryDetails}, InitialFocus: a.libraryList,
-		Hints:  []Hint{{"↑↓", "select manga"}, {"u", "update chapter/status"}, {"r", "refresh"}},
+		Hints:  []Hint{{"↑↓", "select manga"}, {"u", "update chapter/status"}, {"d", "remove from library"}, {"r", "refresh"}},
 		OnShow: a.loadLibrary,
 	})
 }
@@ -364,7 +367,7 @@ func (a *application) loadLibrary() {
 
 func (a *application) showLibraryDetails(entry contracts.LibraryEntry) {
 	a.libraryDetails.SetText(fmt.Sprintf(
-		"[::b]%s[-:-:-]\n%s\n\n%s\nChapter %s\nVersion %d\nUpdated %s\n\nPress [::b]u[-:-:-] to change progress or status.",
+		"[::b]%s[-:-:-]\n%s\n\n%s\nChapter %s\nVersion %d\nUpdated %s\n\nPress [::b]u[-:-:-] to change progress or status, or [::b]d[-:-:-] to remove.",
 		tview.Escape(entry.Title),
 		style.StatusTag(tview.Escape(entry.Status)),
 		style.Tag(style.Accent, style.ProgressBar(entry.CurrentChapter, entry.TotalChapters, 24)),
@@ -372,6 +375,28 @@ func (a *application) showLibraryDetails(entry contracts.LibraryEntry) {
 		entry.Version,
 		tview.Escape(entry.UpdatedAt),
 	))
+}
+
+func (a *application) removeSelectedManga() {
+	index := a.libraryList.GetCurrentItem()
+	if index < 0 || index >= len(a.libraryEntries) {
+		a.frame.Toast("Select a library entry first.", LevelWarn, 3*time.Second)
+		return
+	}
+	entry := a.libraryEntries[index]
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		defer cancel()
+		err := a.api.RemoveFromLibrary(ctx, entry.MangaID)
+		a.frame.QueueUpdateDraw(func() {
+			if err != nil {
+				a.frame.Toast(err.Error(), LevelError, 6*time.Second)
+				return
+			}
+			a.frame.Toast(entry.Title+" removed from your library.", LevelSuccess, 4*time.Second)
+			a.loadLibrary()
+		})
+	}()
 }
 
 func (a *application) updateSelectedProgress() {

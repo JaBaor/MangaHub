@@ -185,6 +185,10 @@ func (c *APIClient) UpdateProgress(ctx context.Context, mangaID string, request 
 	return response, err
 }
 
+func (c *APIClient) RemoveFromLibrary(ctx context.Context, mangaID string) error {
+	return c.do(ctx, http.MethodDelete, "/api/library/"+url.PathEscape(mangaID), nil, true, nil)
+}
+
 func (c *APIClient) do(ctx context.Context, method, path string, body any, authenticated bool, dst any) error {
 	var requestBody io.Reader
 	if body != nil {

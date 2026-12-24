@@ -116,6 +116,22 @@ func MountLibrary(r *gin.Engine, auth *Auth, repo *LibraryRepository, catalog *C
 		enrichLibrary(&e, m)
 		c.JSON(http.StatusOK, e)
 	})
+	group.DELETE("/:mangaId", func(c *gin.Context) {
+		id, ok := libraryIdentity(c)
+		if !ok {
+			return
+		}
+		mangaID := strings.TrimSpace(c.Param("mangaId"))
+		if mangaID == "" {
+			fail(c, 400, contracts.CodeInvalidInput, "manga_id is required")
+			return
+		}
+		if err := repo.Remove(c.Request.Context(), id.UserID, mangaID); err != nil {
+			failLibrary(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
 }
 
 func libraryIdentity(c *gin.Context) (Identity, bool) {

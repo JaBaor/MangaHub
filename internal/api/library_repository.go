@@ -71,3 +71,11 @@ func (r *LibraryRepository) Update(ctx context.Context, userID int64, mangaID st
 	}
 	return e, nil
 }
+
+func (r *LibraryRepository) Remove(ctx context.Context, userID int64, mangaID string) error {
+	var removedMangaID string
+	err := r.db.QueryRowContext(ctx,
+		`DELETE FROM user_library WHERE user_id=? AND manga_id=? RETURNING manga_id`,
+		userID, mangaID).Scan(&removedMangaID)
+	return err
+}

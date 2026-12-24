@@ -97,6 +97,21 @@ func TestLibraryListAndAdd(t *testing.T) {
 		t.Fatal("add must not publish progress")
 	}
 }
+
+func TestLibraryRemoveHTTP(t *testing.T) {
+	_, r, token, pub, _ := libraryFixture(t)
+	request(t, r, "POST", libraryPath, addOnePiece, token, 201, "")
+
+	request(t, r, "DELETE", progressPath[:len(progressPath)-len("/progress")], "", token, 204, "")
+	if len(decodeLibrary(t, request(t, r, "GET", libraryPath, "", token, 200, ""))) != 0 {
+		t.Fatal("removed manga remains in library")
+	}
+	request(t, r, "DELETE", "/api/library/one-piece", "", token, 403, contracts.CodeForbidden)
+	request(t, r, "DELETE", "/api/library/one-piece", "", "", 401, contracts.CodeUnauthenticated)
+	if len(pub.events) != 0 {
+		t.Fatal("remove must not publish progress")
+	}
+}
 func TestLibraryProgressHTTP(t *testing.T) {
 	_, r, token, pub, _ := libraryFixture(t)
 	initial := decodeEntry(t, request(t, r, "POST", libraryPath, addOnePiece, token, 201, ""))
